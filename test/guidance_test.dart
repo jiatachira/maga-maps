@@ -1,0 +1,173 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:clock/clock.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:maga/main.dart';
+import 'package:maga/comparison.dart';
+import 'package:maga/trips.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+
+void main() {
+  testWidgets('Auto-start, pan, voice, heading, reroute and release on End', (
+    t,
+  ) async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 844);
+    addTearDown(t.view.reset);
+    final calls = <MethodCall>[];
+    const device = MethodChannel('lk.maga.maga/guidance');
+    final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(device, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(device, null));
+    final stream = StreamController<Position>.broadcast();
+    addTearDown(stream.close);
+    int requests = 0;
+    final client = MockClient((r) async {
+      requests++;
+      final coordinates = r.url.path
+          .split('/')
+          .last
+          .split(';')
+          .map((xy) => xy.split(',').map(double.parse).toList())
+          .toList();
+      final start = coordinates.first;
+      final end = coordinates.last;
+      final segment = [start, end];
+      return http.Response(
+        jsonEncode({
+          'code': 'Ok',
+          'routes': [
+            {
+              'distance': 1100,
+              'duration': 300,
+              'geometry': {'coordinates': segment},
+              'legs': [
+                {
+                  'steps': [
+                    {
+                      'distance': 1100,
+                      'duration': 300,
+                      'geometry': {'coordinates': segment},
+                      'maneuver': {'type': 'depart'},
+                    },
+                    {
+                      'distance': 0,
+                      'duration': 0,
+                      'geometry': {
+                        'coordinates': [end, end],
+                      },
+                      'maneuver': {'type': 'arrive'},
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        200,
+      );
+    });
+    await t.pumpWidget(
+      Maga(client: client, tiles: false, fixes: stream.stream),
+    );
+    await t.pumpAndSettle();
+    Future<void> tap(Finder f) async {
+      await t.ensureVisible(f.first);
+      await t.tap(f.first);
+      await t.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip('Navigation settings'));
+    expect(
+      t.widget<SwitchListTile>(find.byType(SwitchListTile).first).value,
+      false,
+    );
+    await tap(find.text('Auto-start'));
+    await tap(find.text('Save navigation settings'));
+    await tap(find.text('Directions'));
+    await tap(find.text('Fort Railway Station'));
+    await tap(find.text('Choose another start'));
+    await tap(find.text('Galle Face Green'));
+    await tap(find.text('FUEL SAVER'));
+    expect(stream.hasListener, true);
+    expect(
+      calls.where((c) => c.method == 'awake' && c.arguments == true),
+      isEmpty,
+    );
+    Future<void> send(int i, {double offset = 0}) async {
+      stream.add(
+        Position(
+          latitude: 6.92496 + 0.000033 * i,
+          longitude: 79.84446 + 0.000022 * i + offset,
+          accuracy: 3,
+          altitude: 0,
+          altitudeAccuracy: 0,
+          speed: 4,
+          speedAccuracy: 0.2,
+          heading: 34,
+          headingAccuracy: 2,
+          timestamp: clock.now(),
+        ),
+      );
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+    }
+
+    for (int i = 0; i < 5; i++) {
+      await send(i);
+    }
+    expect(find.text('End'), findsNothing);
+    await send(5);
+    await t.pumpAndSettle();
+    expect(find.text('End'), findsOneWidget);
+    expect(find.textContaining('ETA'), findsOneWidget);
+    expect(find.textContaining('FUEL SAVER'), findsOneWidget);
+    expect(find.byKey(const ValueKey('vehicle-heading')), findsOneWidget);
+    expect(calls.any((c) => c.method == 'say'), true);
+    expect(calls.lastWhere((c) => c.method == 'awake').arguments, true);
+    await t.drag(find.byType(FlutterMap), const Offset(-40, 20));
+    await t.pumpAndSettle();
+    expect(find.text('Re-center'), findsOneWidget);
+    await tap(find.text('Re-center'));
+    await tap(find.byTooltip('Mute'));
+    expect(find.byTooltip('Unmute'), findsOneWidget);
+    // A kilometre jump is ignored. A sustained real departure prompts a fresh route.
+    await send(6, offset: 0.01);
+    expect(requests, 1);
+    for (int i = 7; i < 25; i++) {
+      await send(i, offset: (i - 6) * 0.00008);
+    }
+    await t.pumpAndSettle();
+    expect(requests, 2);
+    expect(find.textContaining('FUEL SAVER'), findsOneWidget);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await t.pump();
+    expect(stream.hasListener, false);
+    expect(calls.lastWhere((c) => c.method == 'awake').arguments, false);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pumpAndSettle();
+    expect(stream.hasListener, true);
+    expect(calls.lastWhere((c) => c.method == 'awake').arguments, true);
+    await tap(find.text('End'));
+    expect(stream.hasListener, false);
+    expect(calls.lastWhere((c) => c.method == 'awake').arguments, false);
+    expect(find.byType(RouteCard), findsNWidgets(3));
+    expect(
+      t.widget<RouteCard>(find.byKey(const ValueKey(Preference.eco))).selected,
+      true,
+    );
+  });
+}

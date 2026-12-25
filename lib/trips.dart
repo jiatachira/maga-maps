@@ -1,0 +1,494 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:http/http.dart' as http;
+import 'package:latlong2/latlong.dart';
+
+import 'places.dart';
+
+export 'places.dart';
+part 'valhalla.dart';
+part 'google_routes.dart';
+
+class Vehicle {
+  const Vehicle({this.kmpl = 10, this.idle = 0.8, this.price = 300});
+  final double kmpl, idle, price;
+  Vehicle withPrice(double value) =>
+      Vehicle(kmpl: kmpl, idle: idle, price: value);
+
+  double litres(double metres, double seconds, double? staticSeconds) {
+    // The keyless test providers supply no traffic delay.
+    final delay = staticSeconds == null
+        ? 0.0
+        : math.max(0.0, seconds - staticSeconds);
+    return metres / 1000 / kmpl + delay / 3600 * idle;
+  }
+}
+
+String distanceLabel(double m) =>
+    m < 1000 ? '${m.round()} m' : '${(m / 1000).toStringAsFixed(1)} km';
+String durationLabel(double seconds) {
+  final minutes = math.max(1, (seconds / 60).round());
+  return minutes < 60
+      ? '$minutes min'
+      : '${minutes ~/ 60} h ${minutes % 60} min';
+}
+
+class LegStep {
+  LegStep.fromDirections({
+    required this.metres,
+    required this.seconds,
+    required this.road,
+    required this.type,
+    required this.modifier,
+    required this.path,
+    required this._instruction,
+  }) : exit = null;
+  final String? _instruction;
+  LegStep(Json j)
+    : _instruction = null,
+      metres = j['distance'].toDouble(),
+      seconds = j['duration'].toDouble(),
+      road = j['name'] ?? '',
+      type = j['maneuver']['type'],
+      modifier = j['maneuver']['modifier'] ?? '',
+      exit = j['maneuver']['exit'],
+      path = (j['geometry']['coordinates'] as List)
+          .map((p) => coordinate(p))
+          .toList();
+  final double metres, seconds;
+  final String road, type, modifier;
+  final int? exit;
+  final List<LatLng> path;
+
+  String get instruction {
+    if (_instruction != null) return _instruction;
+    if (type == 'arrive') return 'Arrive at destination';
+    final action = switch (type) {
+      'depart' => 'Start',
+      'roundabout' || 'rotary' =>
+        exit == null ? 'Enter roundabout' : 'Take exit $exit at roundabout',
+      'exit roundabout' || 'exit rotary' => 'Exit roundabout',
+      'merge' => 'Merge $modifier',
+      'fork' => 'Keep $modifier',
+      'off ramp' => 'Take ramp $modifier',
+      _ when modifier == 'uturn' => 'Make a U-turn',
+      _ when modifier.isEmpty || modifier == 'straight' => 'Continue',
+      _ => 'Turn $modifier',
+    };
+    return road.isEmpty ? action.trim() : '${action.trim()} onto $road';
+  }
+}
+
+class Drive {
+  Drive.fromDirections(
+    this.metres,
+    this.seconds,
+    this.path,
+    this.steps, {
+    this.staticSeconds,
+    this.routeToken,
+    this.warnings = const [],
+  });
+  Drive(Json j)
+    : routeToken = null,
+      staticSeconds = null,
+      warnings = const [],
+      metres = j['distance'].toDouble(),
+      seconds = j['duration'].toDouble(),
+      path = (j['geometry']['coordinates'] as List)
+          .map((p) => coordinate(p))
+          .toList(),
+      steps = [
+        for (final leg in j['legs'])
+          for (final step in leg['steps']) LegStep(step),
+      ];
+  final double metres, seconds;
+  final List<LatLng> path;
+  final List<LegStep> steps;
+  final double? staticSeconds;
+  final String? routeToken;
+  final List<String> warnings;
+
+  // Compare geometry rather than duration, distance, or a provider label.
+  // Repeated points and additional vertices on a straight edge are immaterial.
+  late final String geometryId = _geometryId(path);
+
+  static String _geometryId(List<LatLng> path) {
+    final points = <(int, int)>[];
+    for (final p in path) {
+      final c = ((p.latitude * 1e6).round(), (p.longitude * 1e6).round());
+      if (points.isNotEmpty && points.last == c) continue;
+      if (points.length >= 2) {
+        final a = points[points.length - 2], b = points.last;
+        final dx = b.$1 - a.$1,
+            dy = b.$2 - a.$2,
+            x = c.$1 - b.$1,
+            y = c.$2 - b.$2;
+        if (dx * y == dy * x && dx * x + dy * y > 0) points.removeLast();
+      }
+      points.add(c);
+    }
+    return points.join(';');
+  }
+
+  double fuel(Vehicle v) => v.litres(metres, seconds, staticSeconds);
+
+  // Project onto each step in a local metre grid, including long straight roads.
+  Progress locate(LatLng here) {
+    final scale = 111320 * math.cos(here.latitude * math.pi / 180);
+    double best = double.infinity,
+        left = metres,
+        remainingTime = seconds,
+        toTurn = 0;
+    int next = 0;
+    LatLng snapped = here;
+    double heading = 0;
+    double tail = 0, tailTime = 0;
+    for (int i = steps.length - 1; i >= 0; i--) {
+      final step = steps[i];
+      double after = 0;
+      for (int k = step.path.length - 1; k > 0; k--) {
+        final a = step.path[k - 1], b = step.path[k];
+        final x = (a.longitude - here.longitude) * scale,
+            y = (a.latitude - here.latitude) * 111320;
+        final dx = (b.longitude - a.longitude) * scale,
+            dy = (b.latitude - a.latitude) * 111320;
+        final sq = dx * dx + dy * dy;
+        if (sq == 0) continue;
+        final t = (-(x * dx + y * dy) / sq).clamp(0.0, 1.0);
+        final gap = math.sqrt(
+          math.pow(x + t * dx, 2) + math.pow(y + t * dy, 2),
+        );
+        final length = math.sqrt(sq);
+        if (gap < best) {
+          best = gap;
+          snapped = LatLng(
+            a.latitude + (b.latitude - a.latitude) * t,
+            a.longitude + (b.longitude - a.longitude) * t,
+          );
+          heading = (math.atan2(dx, dy) * 180 / math.pi + 360) % 360;
+          toTurn = math.min(step.metres, after + length * (1 - t));
+          next = math.min(i + 1, steps.length - 1);
+          left = tail + toTurn;
+          remainingTime =
+              tailTime +
+              (step.metres > 0 ? step.seconds * toTurn / step.metres : 0);
+        }
+        after += length;
+      }
+      tail += step.metres;
+      tailTime += step.seconds;
+    }
+    return Progress(
+      best,
+      left,
+      remainingTime,
+      toTurn,
+      steps[next],
+      snapped,
+      heading,
+    );
+  }
+}
+
+class Progress {
+  const Progress(
+    this.gap,
+    this.left,
+    this.seconds,
+    this.toTurn,
+    this.next,
+    this.snapped,
+    this.heading,
+  );
+  final LatLng snapped;
+  final double heading;
+  final double gap, left, seconds, toTurn;
+  final LegStep next;
+  bool get offRoute => gap > 65;
+  bool get arrived => gap < 30 && left < 30;
+}
+
+enum Preference { quick, short, eco }
+
+int preferred(List<Drive> routes, Preference mode, Vehicle v) {
+  double score(Drive d) => switch (mode) {
+    Preference.quick => d.seconds,
+    Preference.short => d.metres,
+    Preference.eco => d.fuel(v),
+  };
+  int index = 0;
+  for (int i = 1; i < routes.length; i++) {
+    if (score(routes[i]) < score(routes[index])) index = i;
+  }
+  return index;
+}
+
+class TripApi {
+  TripApi(this.client, {this.googleHeaders});
+  // Null denotes a keyless build. Never fall back to a different provider
+  // on a failed Google request.
+  final Map<String, String>? googleHeaders;
+  bool get google => googleHeaders != null;
+  final http.Client client;
+  static const agent = 'MagaMaps/0.6 (lk.maga.maga)';
+  static const searchHost = String.fromEnvironment(
+    'SEARCH_HOST',
+    defaultValue: 'photon.komoot.io',
+  );
+  static const routeHost = String.fromEnvironment(
+    'ROUTE_HOST',
+    defaultValue: 'router.project-osrm.org',
+  );
+  final _cache = <Uri, List<Place>>{};
+
+  Future<Json> _get(Uri url, {int seconds = 18}) async {
+    final r = await client
+        .get(
+          url,
+          headers: {
+            'User-Agent': agent,
+            if (url.host == directionsHost) 'X-Client-Id': 'lk.maga.maga',
+          },
+        )
+        .timeout(Duration(seconds: seconds));
+    if (r.statusCode == 429) {
+      throw const TripError('Too many requests. Please try again later.');
+    }
+    if (r.statusCode == 400) {
+      throw const TripError('No route found. Try points closer to a road.');
+    }
+    if (r.statusCode != 200) {
+      throw const TripError('Service unavailable. Please try again.');
+    }
+    return jsonDecode(utf8.decode(r.bodyBytes)) as Json;
+  }
+
+  static const nearbyHost = String.fromEnvironment(
+    'NEARBY_HOST',
+    defaultValue: 'overpass.kumi.systems',
+  );
+  static const tiles = String.fromEnvironment(
+    'TILES',
+    defaultValue: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  );
+
+  Map<String, String> _centre(LatLng p) => {
+    'lat': p.latitude.toStringAsFixed(3),
+    'lon': p.longitude.toStringAsFixed(3),
+  };
+
+  List<Place> _remember(Uri uri, List<Place> places) {
+    if (places.isEmpty) return places;
+    if (_cache.length >= 40) _cache.remove(_cache.keys.first);
+    return _cache[uri] = places;
+  }
+
+  Future<List<Place>> search(
+    String query,
+    LatLng centre, {
+    bool sriLanka = true,
+  }) async {
+    final uri = Uri.https(searchHost, '/api/', {
+      'q': query.trim(),
+      'limit': '30',
+      ..._centre(centre),
+      if (sriLanka) 'countrycode': 'LK',
+    });
+    if (_cache.containsKey(uri)) return _cache[uri]!;
+    final data = await _get(uri, seconds: 10);
+    final places = [for (final f in data['features']) Place.photon(f)];
+    return _remember(uri, combinePlaces(places, []));
+  }
+
+  Future<List<Place>> nearby(Nearby category, LatLng centre) async {
+    final coords = _centre(centre);
+    final uri = Uri.https(searchHost, '/reverse', {
+      ...coords,
+      'radius': '4',
+      'osm_tag': category.tag,
+      'limit': '30',
+    });
+    if (_cache.containsKey(uri)) return _cache[uri]!;
+    final parts = category.tag.split(':');
+    final places = <Place>[];
+    bool available = false;
+    try {
+      final data = await _get(uri, seconds: 8);
+      for (final f in data['features']) {
+        final Json tags = f['properties'];
+        if (tags['osm_key'] != parts.first || tags['osm_value'] != parts.last) {
+          continue;
+        }
+        final place = Place.photon(f);
+        places.add(
+          tags['name'] == null
+              ? Place(
+                  tags['brand'] ?? category.label,
+                  place.point,
+                  [
+                    place.name,
+                    place.detail,
+                  ].where((s) => s.isNotEmpty).join(', '),
+                )
+              : place,
+        );
+      }
+      available = true;
+    } catch (_) {
+      /* Try a separate OSM query service below. */
+    }
+    if (places.isEmpty) {
+      final query =
+          '[out:json][timeout:10];nwr["${parts.first}"="${parts.last}"](around:4000,${coords['lat']},${coords['lon']});out center 60;';
+      try {
+        final data = await _get(
+          Uri.https(nearbyHost, '/api/interpreter', {'data': query}),
+          seconds: 12,
+        );
+        for (final item in data['elements']) {
+          final Json pos = item['center'] ?? item;
+          if (pos['lat'] == null || pos['lon'] == null) continue;
+          final Json tags = item['tags'] ?? <String, dynamic>{};
+          final address = [
+            tags['addr:street'],
+            tags['addr:city'],
+          ].whereType<String>().join(', ');
+          places.add(
+            Place(
+              tags['name'] ??
+                  tags['name:en'] ??
+                  tags['brand'] ??
+                  tags['operator'] ??
+                  category.label,
+              LatLng(pos['lat'].toDouble(), pos['lon'].toDouble()),
+              address,
+            ),
+          );
+        }
+      } catch (_) {
+        if (!available) {
+          throw const TripError('Nearby search unavailable. Try again later.');
+        }
+      }
+    }
+    final sorted = combinePlaces(places, [])
+      ..removeWhere((p) => metresBetween(centre, p.point) > 4000)
+      ..sort(
+        (a, b) => metresBetween(
+          centre,
+          a.point,
+        ).compareTo(metresBetween(centre, b.point)),
+      );
+    return _remember(uri, sorted.take(30).toList());
+  }
+
+  static const directionsHost = String.fromEnvironment(
+    'DIRECTIONS_HOST',
+    defaultValue: 'valhalla1.openstreetmap.de',
+  );
+
+  Future<List<Drive>> routes(
+    Place start,
+    Place end, {
+    TravelMode mode = TravelMode.car,
+  }) async {
+    if (metresBetween(start.point, end.point) < 2) {
+      throw const TripError(
+        'Start and destination are the same. Choose a different place.',
+      );
+    }
+    if (google) {
+      return _GoogleRoutes(client, googleHeaders!).routes(start, end, mode);
+    }
+    if (mode == TravelMode.car) {
+      try {
+        return await _carRoutes(start, end);
+      } on Object {
+        // Public OSRM can be unreachable or fail to snap both points.
+        // Retry with Valhalla's auto profile, never for motorcycle requests.
+      }
+    }
+    final bike = mode == TravelMode.motorcycle;
+    final options = {
+      'locations': [
+        for (final p in [start, end])
+          {'lat': p.point.latitude, 'lon': p.point.longitude},
+      ],
+      'costing': bike ? 'motorcycle' : 'auto',
+      if (bike)
+        'costing_options': {
+          'motorcycle': {'use_highways': 0, 'use_tolls': 0},
+        },
+      'units': 'kilometers',
+      'alternates': 2,
+    };
+    final uri = Uri.https(directionsHost, '/route', {
+      'json': jsonEncode(options),
+    });
+    final response = await _get(uri);
+    return _directions(response, mode);
+  }
+
+  Future<List<Drive>> _carRoutes(Place start, Place end) async {
+    String xy(Place p) =>
+        '${p.point.longitude.toStringAsFixed(6)},${p.point.latitude.toStringAsFixed(6)}';
+    final uri = Uri.https(
+      routeHost,
+      '/route/v1/driving/${xy(start)};${xy(end)}',
+      {
+        'alternatives': '3',
+        'steps': 'true',
+        'overview': 'full',
+        'geometries': 'geojson',
+      },
+    );
+    final data = await _get(uri, seconds: 10);
+    if (data['code'] != 'Ok') throw const TripError('No drivable route found.');
+    final routes = [for (final r in data['routes']) Drive(r)]
+      ..removeWhere(
+        (r) => r.path.length < 2 || r.steps.isEmpty || r.metres <= 0,
+      );
+    if (routes.isEmpty) {
+      throw const TripError('Try two different points near a road.');
+    }
+    return routes;
+  }
+}
+
+class TripError implements Exception {
+  const TripError(this.message);
+  final String message;
+}
+
+// Google uses polyline5 and Valhalla uses polyline6.
+List<LatLng> _decodeShape(String shape, {int scale = 1000000}) {
+  int offset = 0, latitude = 0, longitude = 0;
+  int delta() {
+    int value = 0;
+    for (int shift = 0; shift <= 30 && offset < shape.length; shift += 5) {
+      final digit = shape.codeUnitAt(offset++) - 63;
+      if (digit < 0 || digit > 63) break;
+      value |= (digit & 31) << shift;
+      if (digit < 32) return value.isOdd ? ~(value >> 1) : value >> 1;
+    }
+    throw const FormatException('Invalid route shape');
+  }
+
+  final points = <LatLng>[];
+  while (offset < shape.length) {
+    latitude += delta();
+    longitude += delta();
+    if (latitude.abs() > 90 * scale || longitude.abs() > 180 * scale) {
+      throw const FormatException('Invalid route coordinate');
+    }
+    points.add(LatLng(latitude / scale, longitude / scale));
+  }
+  return points;
+}
+
+final _expressway = RegExp(
+  r'\b(?:express\s*way|motorway|freeway|E[ -]?0?[1-9]\d?)\b|අධිවේගී|அதிவேக',
+  caseSensitive: false,
+);
