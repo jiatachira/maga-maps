@@ -1,10 +1,12 @@
 # Maga Maps for Android
 
-A Flutter driving route planner with a Colombo starting view. It uses online maps, search and routing. GPS is optional for planning.
+A Flutter driving route planner for Android. On launch the app requests foreground location, centres on a recent precise GPS fix and keeps search available. If GPS is unavailable, the map opens in Colombo and you can choose a starting point manually. Dragging the map stops automatic centring.
+
+Choose a destination to plan from your recent location. Tap the start field to change it. Smart Route is selected by default for a new trip. The four cards share a two-column layout. Each distinct winning road appears once, with the selected route in front and other routes at 35% opacity. When multiple cards use the same road, the shared labels appear below the cards.
 
 ## Install and update
 
-[Download the latest Android APK](https://github.com/jiatachira/maga-maps/releases/latest) from the release assets. Install version 0.6.0 or later once by hand. This testing build uses OpenStreetMap without Google API keys or live traffic. Compare Fastest, Shortest and Fuel Saver, select a card and tap Start for foreground navigation. Two or more cards may show the same road.
+[Download the latest Android APK](https://github.com/jiatachira/maga-maps/releases/latest) from the release assets. Install version 0.6.0 or later once by hand. This testing build uses OpenStreetMap without Google API keys or live traffic. Compare Fastest, Shortest, Fuel Saver and Smart Route, select a card and tap Start for foreground navigation. Two or more cards may show the same road.
 
 Open **Navigation settings → App updates → Check for updates** while parked. The app also checks GitHub on launch and caches successful results for 24 hours. A badge on the settings icon signals an update. The check sends no routes, search terms or location to GitHub.
 
@@ -23,7 +25,7 @@ Configure two separate Android-restricted keys to use the Google Maps SDK on the
 1. Enable Maps SDK for Android, Navigation SDK and Routes API in a Google Cloud project with billing. Review usage and set quotas. Navigation destinations and Routes API calculations are billed separately.
 2. Allow the Maps key to call Maps SDK for Android and Navigation SDK. Allow the Routes key to call only Routes API. Restrict both to Android package `lk.maga.maga` and the SHA-1 of the signing certificate. Run `cd android && ./gradlew :app:signingReport` to find the fingerprint.
 3. Set `MAPS_API_KEY` and `ROUTES_API_KEY` as environment variables or add one property per line to the existing, ignored `android/local.properties`. Keep the existing SDK paths. Never commit credentials. Rebuild the APK when changing keys.
-4. Check the Google logo, both map screens, long-press pins, three route cards, warnings and GPS on a Google Play Services device. A configured Maps key with a missing Routes key shows a setup error. Failed Google requests never switch to another routing provider.
+4. Check the Google logo, both map screens, long-press pins, four route cards, warnings and GPS on a Google Play Services device. A configured Maps key with a missing Routes key shows a setup error. Failed Google requests never switch to another routing provider.
 
 Keys shipped in a mobile app can be extracted. The Routes client sends the package and actual signing certificate digest in the Android restriction headers. Before distributing the app, verify that incorrectly signed requests are rejected. Follow [Google's security guidance](https://developers.google.com/maps/api-security-best-practices) and use a protected backend for the web service if required. Do not distribute a build with an unrestricted key.
 
@@ -83,7 +85,7 @@ With no Maps key the test build identifies itself on the planner and uses the ex
 2. Search for your destination and submit the query. You can also hold the map to drop a pin, or use the pin button to position the map under a fixed marker.
 3. Select a start or use your current location. Try Fort Railway Station and Galle Face Green without granting GPS access.
 4. Tap a card to select a route. Scroll the panel to Steps for directions if the router provided turn information.
-5. Start from a point on the chosen road. Keep the app open. Check voice, remaining distance, ETA and the turn banner. Tap End to return to the three options.
+5. Start from a point on the chosen road. Keep the app open. Check voice, remaining distance, ETA and the turn banner. Tap End to return to the four options.
 
 This prototype has no background navigation, offline routing or independent verification of road restrictions. Check the route before driving. GPS matching uses the closest segment and can be wrong near parallel roads and intersections. Map pins can be some distance from the nearest routable road.
 
@@ -128,3 +130,34 @@ For personal testing only. Public demo services may throttle or fail. Before dis
 ## Sri Lanka place data
 
 The bundled index is a filtered, reformatted extract from [GeoNames Sri Lanka](https://download.geonames.org/export/dump/LK.zip), © GeoNames, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It includes 54,430 records in this build. Entries include geographic features and administrative areas. They do not all represent separate businesses. Rebuild it with `python3 tool/prepare_places.py path/to/LK.zip`. The OpenStreetMap results are queried separately through Photon and [Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API).
+
+## Route conditions in 0.7.0
+
+On the OpenStreetMap build, choose a route and tap the mapped light count to see junctions in travel order. Tap an entry to zoom in. Matching uses the selected geometry and an offline snapshot. Points within 15 metres of the path are candidates. Stop lines within 40 metres along the path are grouped. Locations are approximate, including on parallel roads and overpasses. Missing points do not imply a clear road. These markers show neither signal phase nor traffic speed and do not influence route ranking.
+
+The signal coordinates in `lib/signal_points.dart` are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), distributed under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). To refresh, export the following Overpass query as JSON and run `python3 tool/prepare_signals.py signals.json`. Update the snapshot month displayed in the route sheet.
+
+```
+[out:json][timeout:30];
+node["highway"="traffic_signals"](5.8,79.5,9.95,82.0);
+out skel qt;
+```
+
+Google-configured builds instead use the Maps traffic layer where available. Tap the traffic row to toggle the layer. The estimated delay compares the selected route's traffic-aware and static durations at planning time.
+
+## Driving options in 0.8.0
+
+- **Smart Route** is the purple fourth card. It selects the lowest score among actual candidates. Each minute adds 30 points, each kilometre adds 25, each estimated litre adds 250, each turn adds 10 and each nearby mapped signal group adds 25. These are comparison weights only. They do not change the displayed travel time or fuel. Signal coverage is incomplete.
+- **Navigation settings → Avoid narrow roads** is off by default on the OpenStreetMap build. Enabling it recalculates through [Valhalla](https://valhalla.github.io/valhalla/api/route/api-reference/) with extra cost for service roads, low preference for living streets and tracks, and 2.2 metres of requested width clearance for cars. Bike expressway and toll checks stay active. Missing road data means a wide route cannot be guaranteed. Google builds omit this option.
+- **Digital speedometer** displays km/h during foreground navigation. In OpenStreetMap mode, it clears unreliable readings and readings older than five seconds. Google guidance uses its built-in speedometer where supported.
+- **Automatic night map** runs from 18:00 through 05:59 local time on the main map. It also darkens the OpenStreetMap navigation footer. Google guidance uses the SDK's automatic night mode.
+
+## Navigation and preview in 1.0.0
+
+These controls apply to the OpenStreetMap Android build. Google-configured builds retain their separate SDK guidance screen.
+
+1. Choose a destination and start. The default selection is Smart Route. Scroll below the four route cards and use **Add stop** to search for an intermediate place or drop a pin. Stops are visited in list order. Use the up arrow to move a stop earlier or the cross to remove it. Swapping the endpoints also reverses the stop order.
+2. Check the numbered pins and selected road. Changing stops recalculates the trip using the current vehicle and road preferences. OSRM or Valhalla receives all requested coordinates. Alternatives may be limited for multi-stop trips. Motorcycle restrictions are checked on each leg. The ETA excludes time spent parked.
+3. Tap **Preview** to simulate the selected road without live GPS tracking, speech or rerouting. Pause, drag the slider, play again or tap **Exit** to return to the comparison. Playback is accelerated and pauses in the background. Loading routes and uncached map tiles still needs internet access.
+4. Tap **Start** for live guidance. The vehicle follows the road between GPS updates. The map faces the travel direction, zooms out at speed and zooms in near a turn. The compass switches between heading up and north up. Drag or pinch to inspect the map. Following resumes after ten seconds without gestures or when you tap **Re-center**.
+5. The grey line shows the completed part of the current route. On a reroute the line starts again at the new origin and only outstanding stops are requested. The app does not save a travel history. Keep it open for live GPS guidance.

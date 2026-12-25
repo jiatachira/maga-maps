@@ -77,7 +77,10 @@ void main() {
         TravelMode.car,
         m,
         sendToken: (token) async {
-          expect(token.routeToken, 'candidate-${m.index}');
+          expect(
+            token.routeToken,
+            'candidate-${m == Preference.smart ? 0 : m.index}',
+          );
           expect(token.travelMode, sdk.NavigationTravelMode.driving);
           return sdk.NavigationRouteStatus.routeNotFound;
         },
@@ -172,15 +175,24 @@ void main() {
       final result = Comparison(list, v);
       expect(result.lines, hasLength(3));
       for (final m in Preference.values) {
-        expect(result.winners[m]!.drive, same(list[m.index]));
-        expect(result.winners[m]!.drive.routeToken, 'candidate-${m.index}');
+        expect(
+          result.winners[m]!.drive,
+          same(list[m == Preference.smart ? 0 : m.index]),
+        );
+        expect(
+          result.winners[m]!.drive.routeToken,
+          'candidate-${m == Preference.smart ? 0 : m.index}',
+        );
         final lines = result.polylines(m);
         expect(lines, hasLength(3));
         final front = lines.singleWhere((p) => p.zIndex == 10);
         expect(front.color, m.color);
         expect(front.width, greaterThan(lines.first.width));
         expect(lines.first.color.a, lessThan(1));
-        expect(front.points[1], googlePoint(list[m.index].path[1]));
+        expect(
+          front.points[1],
+          googlePoint(list[m == Preference.smart ? 0 : m.index].path[1]),
+        );
       }
     },
   );
@@ -208,11 +220,14 @@ void main() {
     expect(Comparison(list, const Vehicle()).lines, hasLength(3));
   });
 
-  test('One genuine path gives one line and all three labels', () async {
+  test('One genuine path gives one line and all four labels', () async {
     final list = await api((_) async => response([candidate(0), candidate(0)]))
         .routes(a, b);
     final result = Comparison(list, const Vehicle());
-    expect(result.lines.single.labels, 'FASTEST + SHORTEST + FUEL SAVER');
+    expect(
+      result.lines.single.labels,
+      'FASTEST + SHORTEST + FUEL SAVER + SMART ROUTE',
+    );
     expect(result.polylines(Preference.eco).single.color, Preference.eco.color);
   });
 
@@ -273,7 +288,7 @@ void main() {
   });
 
   testWidgets(
-    'All three cards, tap focus, idle settings re-rank without another request',
+    'All four cards, tap focus, idle settings re-rank without another request',
     (t) async {
       SharedPreferencesAsyncPlatform.instance =
           InMemorySharedPreferencesAsync.empty();
@@ -303,7 +318,7 @@ void main() {
       ]) {
         await tap(find.text(name));
       }
-      expect(find.byType(RouteCard), findsNWidgets(3));
+      expect(find.byType(RouteCard), findsNWidgets(4));
       expect(find.text('LKR 420'), findsOneWidget);
       expect(find.text('12.00 km  ·  1.20 L'), findsOneWidget);
       expect(find.textContaining('unpaved'), findsOneWidget);

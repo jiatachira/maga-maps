@@ -7,16 +7,19 @@ import 'trips.dart';
 extension CategoryStyle on Preference {
   String get label => switch (this) {
     Preference.quick => 'FASTEST',
+    Preference.smart => 'SMART ROUTE',
     Preference.short => 'SHORTEST',
     Preference.eco => 'FUEL SAVER',
   };
   Color get color => switch (this) {
     Preference.quick => const Color(0xff1455df),
+    Preference.smart => const Color(0xff8640cd),
     Preference.short => const Color(0xff007955),
     Preference.eco => const Color(0xffe86608),
   };
   IconData get icon => switch (this) {
     Preference.quick => Icons.bolt_rounded,
+    Preference.smart => Icons.auto_awesome_rounded,
     Preference.short => Icons.route_rounded,
     Preference.eco => Icons.local_gas_station_rounded,
   };
@@ -29,7 +32,7 @@ class RoadLine {
   bool selected(Preference mode) => categories.contains(mode);
   Color color(Preference mode) => selected(mode)
       ? mode.color
-      : categories.first.color.withValues(alpha: 0.49);
+      : categories.first.color.withValues(alpha: 0.35);
   String get labels => categories.map((c) => c.label).join(' + ');
 }
 
@@ -128,65 +131,60 @@ class RouteCard extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-            child: Row(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(category.icon, color: color, size: 23),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          Text(
-                            category.label,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              color: category == Preference.eco
-                                  ? const Color(0xffac4700)
-                                  : color,
-                            ),
-                          ),
-                          Text(
-                            durationLabel(drive.seconds),
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ],
-                      ),
-                      Text(
-                        '${(drive.metres / 1000).toStringAsFixed(2)} km  ·  ${fuel.toStringAsFixed(2)} L',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: Color(0xff42546d),
+                Row(
+                  children: [
+                    Icon(
+                      selected ? Icons.check_circle_rounded : category.icon,
+                      color: color,
+                      size: 17,
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        category.label,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: category == Preference.eco
+                              ? const Color(0xffac4700)
+                              : color,
                         ),
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Flexible(
-                  flex: 0,
-                  child: Text(
-                    'LKR ${(fuel * vehicle.price).round()}',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
                     ),
-                  ),
+                  ],
                 ),
-                const SizedBox(width: 7),
-                Icon(
-                  selected
-                      ? Icons.check_circle_rounded
-                      : Icons.radio_button_unchecked,
-                  color: color,
-                  size: 18,
+                const SizedBox(height: 3),
+                Wrap(
+                  spacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      durationLabel(drive.seconds),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                      ),
+                    ),
+                    Text(
+                      'LKR ${(fuel * vehicle.price).round()}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  '${(drive.metres / 1000).toStringAsFixed(2)} km  ·  ${fuel.toStringAsFixed(2)} L',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xff42546d),
+                  ),
                 ),
               ],
             ),

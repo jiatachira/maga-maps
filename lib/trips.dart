@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
 import 'places.dart';
+import 'signals.dart';
 
 export 'places.dart';
 part 'valhalla.dart';
@@ -132,6 +133,43 @@ class Drive {
     return points.join(';');
   }
 
+  // Match each leg independently, including when the return road overlaps.
+  late final List<Drive> legs = _legs();
+  List<Drive> _legs() {
+    if (steps.where((s) => s.type == 'arrive').length <= 1) return [this];
+    final parts = <Drive>[];
+    int first = 0;
+    for (int i = 0; i < steps.length; i++) {
+      if (steps[i].type != 'arrive') continue;
+      final section = steps.sublist(first, i + 1);
+      parts.add(
+        Drive.fromDirections(
+          section.fold<double>(0, (sum, s) => sum + s.metres),
+          section.fold<double>(0, (sum, s) => sum + s.seconds),
+          [for (final step in section) ...step.path],
+          section,
+        ),
+      );
+      first = i + 1;
+    }
+    return parts;
+  }
+
+  Progress matchLeg(LatLng point, int index) {
+    if (legs.length == 1) return locate(point);
+    final p = legs[index].locate(point);
+    final rest = legs.skip(index + 1);
+    return Progress(
+      p.gap,
+      rest.fold<double>(p.left, (sum, l) => sum + l.metres),
+      rest.fold<double>(p.seconds, (sum, l) => sum + l.seconds),
+      p.toTurn,
+      p.next,
+      p.snapped,
+      p.heading,
+    );
+  }
+
   double fuel(Vehicle v) => v.litres(metres, seconds, staticSeconds);
 
   // Project onto each step in a local metre grid, including long straight roads.
@@ -210,13 +248,37 @@ class Progress {
   bool get arrived => gap < 30 && left < 30;
 }
 
-enum Preference { quick, short, eco }
+enum Preference { quick, short, eco, smart }
+
+extension SmartRoute on Drive {
+  int get turns => steps
+      .where(
+        (s) =>
+            s.type != 'depart' &&
+            s.type != 'arrive' &&
+            s.type != 'exit roundabout' &&
+            (s.type == 'roundabout' ||
+                s.modifier.contains('left') ||
+                s.modifier.contains('right') ||
+                s.modifier == 'uturn'),
+      )
+      .length;
+
+  // Ranking points only. Never add these penalties to the ETA or fuel estimate.
+  double smartScore(Vehicle vehicle) =>
+      0.5 * seconds +
+      0.025 * metres +
+      250 * fuel(vehicle) +
+      10 * turns +
+      25 * routeSignals.forPath(path).length;
+}
 
 int preferred(List<Drive> routes, Preference mode, Vehicle v) {
   double score(Drive d) => switch (mode) {
     Preference.quick => d.seconds,
     Preference.short => d.metres,
     Preference.eco => d.fuel(v),
+    Preference.smart => d.smartScore(v),
   };
   int index = 0;
   for (int i = 1; i < routes.length; i++) {
@@ -232,7 +294,7 @@ class TripApi {
   final Map<String, String>? googleHeaders;
   bool get google => googleHeaders != null;
   final http.Client client;
-  static const agent = 'MagaMaps/0.6 (lk.maga.maga)';
+  static const agent = 'MagaMaps/1.0 (lk.maga.maga)';
   static const searchHost = String.fromEnvironment(
     'SEARCH_HOST',
     defaultValue: 'photon.komoot.io',
@@ -393,8 +455,21 @@ class TripApi {
     Place start,
     Place end, {
     TravelMode mode = TravelMode.car,
+    bool avoidNarrow = false,
+    List<Place> stops = const [],
   }) async {
-    if (metresBetween(start.point, end.point) < 2) {
+    final places = [start, ...stops, end];
+    if (stops.isNotEmpty && google) {
+      throw const TripError('Stops require the OpenStreetMap build.');
+    }
+    if (stops.isNotEmpty &&
+        List.generate(
+          places.length - 1,
+          (i) => metresBetween(places[i].point, places[i + 1].point),
+        ).any((m) => m < 30)) {
+      throw const TripError('Choose consecutive stops at least 30 m apart.');
+    }
+    if (stops.isEmpty && metresBetween(start.point, end.point) < 2) {
       throw const TripError(
         'Start and destination are the same. Choose a different place.',
       );
@@ -402,9 +477,9 @@ class TripApi {
     if (google) {
       return _GoogleRoutes(client, googleHeaders!).routes(start, end, mode);
     }
-    if (mode == TravelMode.car) {
+    if (mode == TravelMode.car && !avoidNarrow) {
       try {
-        return await _carRoutes(start, end);
+        return await _carRoutes(places);
       } on Object {
         // Public OSRM can be unreachable or fail to snap both points.
         // Retry with Valhalla's auto profile, never for motorcycle requests.
@@ -413,30 +488,39 @@ class TripApi {
     final bike = mode == TravelMode.motorcycle;
     final options = {
       'locations': [
-        for (final p in [start, end])
+        for (final p in places)
           {'lat': p.point.latitude, 'lon': p.point.longitude},
       ],
       'costing': bike ? 'motorcycle' : 'auto',
-      if (bike)
+      if (bike || avoidNarrow)
         'costing_options': {
-          'motorcycle': {'use_highways': 0, 'use_tolls': 0},
+          (bike ? 'motorcycle' : 'auto'): {
+            if (bike) ...{'use_highways': 0, 'use_tolls': 0},
+            if (avoidNarrow) ...{
+              'use_tracks': 0,
+              'use_living_streets': 0,
+              'service_penalty': 120,
+              'service_factor': 4,
+              if (!bike) 'width': 2.2,
+            },
+          },
         },
       'units': 'kilometers',
-      'alternates': 2,
+      if (stops.isEmpty) 'alternates': 2,
     };
     final uri = Uri.https(directionsHost, '/route', {
       'json': jsonEncode(options),
     });
     final response = await _get(uri);
-    return _directions(response, mode);
+    return _directions(response, mode, places.length - 1);
   }
 
-  Future<List<Drive>> _carRoutes(Place start, Place end) async {
+  Future<List<Drive>> _carRoutes(List<Place> places) async {
     String xy(Place p) =>
         '${p.point.longitude.toStringAsFixed(6)},${p.point.latitude.toStringAsFixed(6)}';
     final uri = Uri.https(
       routeHost,
-      '/route/v1/driving/${xy(start)};${xy(end)}',
+      '/route/v1/driving/${places.map(xy).join(';')}',
       {
         'alternatives': '3',
         'steps': 'true',
@@ -446,10 +530,19 @@ class TripApi {
     );
     final data = await _get(uri, seconds: 10);
     if (data['code'] != 'Ok') throw const TripError('No drivable route found.');
-    final routes = [for (final r in data['routes']) Drive(r)]
-      ..removeWhere(
-        (r) => r.path.length < 2 || r.steps.isEmpty || r.metres <= 0,
-      );
+    final routes =
+        [
+          for (final r in data['routes'])
+            if ((r['legs'] as List).length == places.length - 1 &&
+                (r['legs'] as List).every(
+                  (leg) =>
+                      (leg['steps'] as List).length >= 2 &&
+                      leg['steps'].last['maneuver']['type'] == 'arrive',
+                ))
+              Drive(r),
+        ]..removeWhere(
+          (r) => r.path.length < 2 || r.steps.isEmpty || r.metres <= 0,
+        );
     if (routes.isEmpty) {
       throw const TripError('Try two different points near a road.');
     }

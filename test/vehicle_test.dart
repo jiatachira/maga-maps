@@ -53,9 +53,73 @@ Json directions({
 http.Response ok(Json json) =>
     http.Response.bytes(utf8.encode(jsonEncode(json)), 200);
 void main() {
+  test(
+    'Motorcycle trips validate every stop, including the second leg',
+    () async {
+      const via = Place('Stop', LatLng(6.91, 79.88));
+      for (final illegal in [true, false]) {
+        final data = directions();
+        final second = directions(
+          road: illegal ? 'Southern Expressway' : 'High Level Road',
+        );
+        data['trip']['legs'].add(second['trip']['legs'].first);
+        final api = TripApi(
+          MockClient((r) async {
+            final query = jsonDecode(r.url.queryParameters['json']!);
+            expect(query['locations'], hasLength(3));
+            expect(query['locations'][1]['lon'], via.point.longitude);
+            expect(query.containsKey('alternates'), false);
+            return ok(data);
+          }),
+        );
+        final response = api.routes(
+          fort,
+          campus,
+          mode: TravelMode.motorcycle,
+          stops: [via],
+        );
+        if (illegal) {
+          await expectLater(response, throwsA(isA<TripError>()));
+        } else {
+          expect((await response).single.legs, hasLength(2));
+        }
+      }
+    },
+  );
+
   setUp(
     () => SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty(),
+  );
+  test(
+    'Avoid narrow sends wider road preferences and preserves bike restrictions',
+    () async {
+      for (final mode in TravelMode.values) {
+        final bike = mode == TravelMode.motorcycle;
+        final api = TripApi(
+          MockClient((request) async {
+            expect(request.url.host, TripApi.directionsHost);
+            final query = jsonDecode(request.url.queryParameters['json']!);
+            final opts = query['costing_options'][bike ? 'motorcycle' : 'auto'];
+            expect(opts['service_penalty'], 120);
+            expect(opts['use_living_streets'], 0);
+            expect(opts['use_tracks'], 0);
+            if (bike) {
+              expect(opts['use_highways'], 0);
+              expect(opts['use_tolls'], 0);
+              expect(opts['width'], isNull);
+            } else {
+              expect(opts['width'], 2.2);
+            }
+            return ok(directions(type: bike ? 'motorcycle' : 'car'));
+          }),
+        );
+        expect(
+          await api.routes(fort, campus, mode: mode, avoidNarrow: true),
+          hasLength(1),
+        );
+      }
+    },
   );
   test('Main campus aliases match without hijacking town searches', () {
     for (final name in [
@@ -201,14 +265,14 @@ void main() {
       await t.pump();
       expect(calls.single.host, TripApi.routeHost);
       await tap('Bike');
-      expect(find.textContaining('18.59 km'), findsNWidgets(3));
+      expect(find.textContaining('18.59 km'), findsNWidgets(4));
       lateCar.complete(http.Response('', 503));
       await t.pumpAndSettle();
       expect(
         find.textContaining('Same road · FASTEST + SHORTEST + FUEL SAVER'),
         findsOneWidget,
       );
-      expect(find.textContaining('18.59 km'), findsNWidgets(3));
+      expect(find.textContaining('18.59 km'), findsNWidgets(4));
       await t.tap(find.byTooltip('Fuel settings'));
       await t.pumpAndSettle();
       await t.enterText(find.byType(TextFormField).first, '39');

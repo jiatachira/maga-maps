@@ -23,6 +23,34 @@ Position fix(
   speedAccuracy: 0.5,
 );
 void main() {
+  test('Night map uses local 18:00 and 06:00 boundaries', () {
+    for (final hour in [0, 5, 6, 17, 18, 23]) {
+      expect(
+        nightAt(DateTime(2026, 12, 1, hour)),
+        [0, 5, 18, 23].contains(hour),
+      );
+    }
+  });
+  test('GPS speeds use km/h and reject unavailable readings', () {
+    expect(speedKmh(fix(0, speed: 10)), 36);
+    expect(speedKmh(fix(0, speed: 0)), 0);
+    for (final s in [-1.0, double.nan, 80.0]) {
+      expect(speedKmh(fix(0, speed: s)), isNull);
+    }
+  });
+  test('Smart can trade a few seconds for a route with fewer signals', () {
+    final first = Drive.fromDirections(120, 20, const [
+      LatLng(6.8489777, 79.924),
+      LatLng(6.8489777, 79.925),
+    ], []);
+    final other = Drive.fromDirections(125, 24, const [
+      LatLng(6.839, 79.924),
+      LatLng(6.839, 79.925),
+    ], []);
+    expect(preferred([first, other], Preference.smart, const Vehicle()), 1);
+    expect(preferred([first, other], Preference.quick, const Vehicle()), 0);
+  });
+
   test('Five continuous seconds strictly above 10 km/h', () {
     final f = MotionFilter();
     for (int i = 0; i <= 5; i++) {

@@ -7,6 +7,21 @@ import 'trips.dart';
 
 LatLng pointOf(Position p) => LatLng(p.latitude, p.longitude);
 
+bool nightAt(DateTime local) => local.hour >= 18 || local.hour < 6;
+
+int? speedKmh(Position? fix) {
+  if (fix == null ||
+      !fix.speed.isFinite ||
+      fix.speed < 0 ||
+      fix.speed > 75 ||
+      !fix.speedAccuracy.isFinite ||
+      fix.speedAccuracy < 0 ||
+      fix.speedAccuracy > 2) {
+    return null;
+  }
+  return (fix.speed * 3.6).round();
+}
+
 /// Validate a stream by fix timestamps, never by time spent waiting for GPS.
 class MotionFilter {
   Position? _last, _start;

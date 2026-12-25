@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:maga/comparison.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -59,6 +62,166 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
   });
+  const channel = MethodChannel('flutter.baseflow.com/geolocator');
+  final position = {
+    'latitude': 6.92496,
+    'longitude': 79.84446,
+    'accuracy': 6.0,
+  };
+  testWidgets(
+    'Launch requests foreground GPS, centres once and plans Smart from the fix',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(320, 570);
+      addTearDown(t.view.reset);
+      final calls = <String>[];
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        calls.add(call.method);
+        return switch (call.method) {
+          'isLocationServiceEnabled' => true,
+          'checkPermission' => 0,
+          'requestPermission' => 2,
+          'getCurrentPosition' => position,
+          _ => null,
+        };
+      });
+      var requests = 0;
+      final client = MockClient((req) async {
+        requests++;
+        expect(req.url.path, contains('79.844460,6.924960;79.850000,6.933300'));
+        return http.Response(
+          jsonEncode({
+            'code': 'Ok',
+            'routes': [route(10000, 1800), route(12000, 650)],
+          }),
+          200,
+        );
+      });
+      await t.pumpWidget(Maga(tiles: false, client: client));
+      await t.pumpAndSettle();
+      expect(calls, [
+        'isLocationServiceEnabled',
+        'checkPermission',
+        'requestPermission',
+        'getCurrentPosition',
+      ]);
+      final camera = t
+          .widget<FlutterMap>(find.byType(FlutterMap))
+          .mapController!
+          .camera;
+      expect(camera.center.latitude, closeTo(6.92496, 0.00001));
+      expect(camera.center.longitude, closeTo(79.84446, 0.00001));
+      expect(requests, 0);
+      for (final text in ['Directions', 'Fort Railway Station']) {
+        await t.tap(find.text(text).first);
+        await t.pumpAndSettle();
+      }
+      expect(requests, 1);
+      expect(find.text('My location'), findsOneWidget);
+      expect(find.byType(RouteCard).hitTestable(), findsNWidgets(4));
+      expect(
+        t
+            .widget<RouteCard>(find.byKey(const ValueKey(Preference.smart)))
+            .selected,
+        isTrue,
+      );
+      void checkLine(Preference category) {
+        final lines = t
+            .widget<PolylineLayer>(find.byType(PolylineLayer))
+            .polylines;
+        expect(lines.length, 2);
+        expect(lines.last.color, category.color);
+        expect(lines.last.strokeWidth, greaterThan(lines.first.strokeWidth));
+        expect(lines.first.color.a, closeTo(.35, .01));
+      }
+
+      checkLine(Preference.smart);
+      await t.tap(find.text('SHORTEST'));
+      await t.pumpAndSettle();
+      checkLine(Preference.short);
+      expect(requests, 1);
+    },
+  );
+
+  testWidgets('Late launch GPS preserves a panned map', (t) async {
+    final pending = Completer<Map<String, Object>>();
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'isLocationServiceEnabled') return true;
+      if (call.method == 'checkPermission') return 2;
+      return pending.future;
+    });
+    await t.pumpWidget(const Maga(tiles: false));
+    await t.pump();
+    await t.pump();
+    await t.drag(find.byType(FlutterMap), const Offset(-70, 0));
+    await t.pump(const Duration(seconds: 2));
+    final map = t.widget<FlutterMap>(find.byType(FlutterMap)).mapController!;
+    final before = map.camera.center;
+    pending.complete(position);
+    await t.pumpAndSettle();
+    expect(map.camera.center, before);
+    expect(find.text('Directions'), findsOneWidget);
+  });
+  testWidgets('Denied GPS leaves a usable destination and manual start', (
+    t,
+  ) async {
+    final calls = <String>[];
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call.method);
+      if (call.method == 'isLocationServiceEnabled') return true;
+      return 0;
+    });
+    await t.pumpWidget(const Maga(tiles: false));
+    await t.pumpAndSettle();
+    expect(calls, [
+      'isLocationServiceEnabled',
+      'checkPermission',
+      'requestPermission',
+    ]);
+    for (final name in ['Directions', 'Fort Railway Station']) {
+      await t.tap(find.text(name).first);
+      await t.pumpAndSettle();
+    }
+    expect(find.text('Choose another start'), findsOneWidget);
+    expect(calls, hasLength(3));
+  });
+
+  test(
+    'Four distinct winners stay visible and only the active one is opaque',
+    () {
+      Drive option(int i, double metres, double seconds, double baseline) =>
+          Drive.fromDirections(
+            metres,
+            seconds,
+            [const LatLng(6.5, 80), LatLng(6.51 + i * .01, 80.1)],
+            [],
+            staticSeconds: baseline,
+          );
+      final choices = Comparison([
+        option(0, 17000, 500, 500),
+        option(1, 9000, 3600, 600),
+        option(2, 10000, 1500, 1500),
+        option(3, 11000, 600, 600),
+      ], const Vehicle());
+      expect(choices.lines, hasLength(4));
+      for (final mode in Preference.values) {
+        final lines = choices.ordered(mode);
+        expect(lines.last.categories.single, mode);
+        expect(lines.last.color(mode).a, 1);
+        expect(lines.take(3).every((r) => r.color(mode).a < .36), isTrue);
+        final google = choices.polylines(mode);
+        expect(google, hasLength(4));
+        expect(google.singleWhere((r) => r.zIndex == 10).color, mode.color);
+      }
+    },
+  );
+
   test('Distance consumption and nonnegative traffic delay', () {
     const v = Vehicle(kmpl: 10, idle: 1.2);
     expect(v.litres(10000, 5400, 3600), closeTo(1.6, 1e-9));
@@ -149,9 +312,15 @@ void main() {
     // The tile layer must receive the fitted route viewport after the panel resize.
     expect(lastViewport?.zoom, map.camera.zoom);
     expect(lastViewport?.center, map.camera.center);
-    expect(find.text('LKR 360'), findsOneWidget);
+    expect(find.text('LKR 360'), findsNWidgets(2));
     await tap(find.text('SHORTEST'));
     expect(find.textContaining('1.00 L'), findsNWidgets(2));
+    final lights = find.textContaining('No live traffic');
+    await t.ensureVisible(lights);
+    await tap(lights);
+    expect(find.text('SHORTEST · Traffic lights'), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
     await t.ensureVisible(find.text('Steps'));
     await tap(find.text('Steps'));
     expect(find.text('Start onto Lake Road'), findsOneWidget);
@@ -191,6 +360,25 @@ void main() {
         ),
       );
       await expectLater(api.routes(a, b), throwsA(isA<TripError>()));
+    }
+  });
+  testWidgets('Avoid narrow roads persists after restart', (t) async {
+    for (var run = 0; run < 2; run++) {
+      await t.pumpWidget(const Maga(tiles: false));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Navigation settings'));
+      await t.pumpAndSettle();
+      final tile = find.widgetWithText(SwitchListTile, 'Avoid narrow roads');
+      expect(t.widget<SwitchListTile>(tile).value, run == 1);
+      if (run == 0) {
+        await t.tap(tile);
+        await t.pumpAndSettle();
+        final button = find.text('Save navigation settings');
+        await t.ensureVisible(button);
+        await t.tap(button);
+        await t.pumpAndSettle();
+      }
+      await t.pumpWidget(const SizedBox.shrink());
     }
   });
   testWidgets('Fuel settings persist when the planner is reopened', (t) async {

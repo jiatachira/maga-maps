@@ -133,14 +133,26 @@ void main() {
     await send(5);
     await t.pumpAndSettle();
     expect(find.text('End'), findsOneWidget);
+    expect(find.text('14'), findsOneWidget);
+    expect(find.text('km/h'), findsOneWidget);
     expect(find.textContaining('ETA'), findsOneWidget);
     expect(find.textContaining('FUEL SAVER'), findsOneWidget);
     expect(find.byKey(const ValueKey('vehicle-heading')), findsOneWidget);
     expect(calls.any((c) => c.method == 'say'), true);
     expect(calls.lastWhere((c) => c.method == 'awake').arguments, true);
+    await t.pump(const Duration(seconds: 5));
+    expect(find.text('–'), findsOneWidget);
     await t.drag(find.byType(FlutterMap), const Offset(-40, 20));
     await t.pumpAndSettle();
     expect(find.text('Re-center'), findsOneWidget);
+    await t.pump(const Duration(seconds: 10));
+    expect(find.text('Re-center'), findsNothing);
+    final map = t.widget<FlutterMap>(find.byType(FlutterMap)).mapController!;
+    expect(map.camera.rotation.abs(), greaterThan(1));
+    await tap(find.byTooltip('North up'));
+    expect(map.camera.rotation, closeTo(0, 0.01));
+    await t.drag(find.byType(FlutterMap), const Offset(-40, 20));
+    await t.pumpAndSettle();
     await tap(find.text('Re-center'));
     await tap(find.byTooltip('Mute'));
     expect(find.byTooltip('Unmute'), findsOneWidget);
@@ -164,7 +176,7 @@ void main() {
     await tap(find.text('End'));
     expect(stream.hasListener, false);
     expect(calls.lastWhere((c) => c.method == 'awake').arguments, false);
-    expect(find.byType(RouteCard), findsNWidgets(3));
+    expect(find.byType(RouteCard), findsNWidgets(4));
     expect(
       t.widget<RouteCard>(find.byKey(const ValueKey(Preference.eco))).selected,
       true,

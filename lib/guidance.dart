@@ -192,6 +192,11 @@ class _SdkGuidanceState extends State<SdkGuidance> with WidgetsBindingObserver {
       await controller.setNavigationUIEnabled(true);
       if (closed) return;
       await controller.setRecenterButtonEnabled(true);
+      try {
+        await controller.setSpeedometerEnabled(true);
+      } on PlatformException {
+        // Speed display is optional on unsupported SDK versions.
+      }
       await audio();
       if (closed) return;
       listeners.add(

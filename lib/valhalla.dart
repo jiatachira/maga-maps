@@ -55,20 +55,33 @@ LegStep _step(Json m, List<LatLng> path) {
   );
 }
 
-List<Drive> _directions(Json response, TravelMode mode) {
+List<Drive> _directions(Json response, TravelMode mode, int expectedLegs) {
   final routes = <Drive>[];
   final bike = mode == TravelMode.motorcycle;
   for (final candidate in [response, ...?response['alternates'] as List?]) {
     try {
       final Json trip = candidate['trip'];
       if (trip['status'] != 0 || trip['units'] != 'kilometers') continue;
-      final Json leg = (trip['legs'] as List).single;
-      final maneuvers = (leg['maneuvers'] as List).cast<Json>();
-      if (maneuvers.length < 2 || bike && !_bikeAllowed(trip, leg, maneuvers)) {
-        continue;
+      final legs = (trip['legs'] as List).cast<Json>();
+      if (legs.length != expectedLegs) continue;
+      final path = <LatLng>[];
+      final steps = <LegStep>[];
+      for (final leg in legs) {
+        final maneuvers = (leg['maneuvers'] as List).cast<Json>();
+        if (maneuvers.length < 2 ||
+            bike && !_bikeAllowed(trip, leg, maneuvers)) {
+          throw const FormatException('Invalid route leg');
+        }
+        final shape = _decodeShape(leg['shape']);
+        final section = [for (final m in maneuvers) _step(m, shape)];
+        if (shape.length < 2 ||
+            section.first.type != 'depart' ||
+            section.last.type != 'arrive') {
+          throw const FormatException('Incomplete route leg');
+        }
+        path.addAll(shape);
+        steps.addAll(section);
       }
-      final path = _decodeShape(leg['shape']);
-      final steps = [for (final m in maneuvers) _step(m, path)];
       final metres = (trip['summary']['length'] as num) * 1000.0;
       if (path.length < 2 ||
           metres <= 0 ||
