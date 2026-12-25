@@ -15,6 +15,8 @@ fun googleKey(name: String): String =
     (System.getenv(name) ?: localKeys.getProperty(name, "")).trim()
 
 android {
+    // Compress native libraries for the universal GitHub APK.
+    packaging { jniLibs { useLegacyPackaging = true } }
     buildFeatures { resValues = true }
     namespace = "lk.maga.maga"
     compileSdk = flutter.compileSdkVersion
