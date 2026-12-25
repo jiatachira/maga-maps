@@ -140,6 +140,12 @@ void main() {
     expect(find.byKey(const ValueKey('vehicle-heading')), findsOneWidget);
     expect(calls.any((c) => c.method == 'say'), true);
     expect(calls.lastWhere((c) => c.method == 'awake').arguments, true);
+    stream.addError(TimeoutException('temporary GPS outage'));
+    await t.pump();
+    expect(stream.hasListener, false);
+    await t.pump(const Duration(seconds: 1));
+    expect(stream.hasListener, true);
+    expect(find.text('End'), findsOneWidget);
     await t.pump(const Duration(seconds: 5));
     expect(find.text('–'), findsOneWidget);
     await t.drag(find.byType(FlutterMap), const Offset(-40, 20));

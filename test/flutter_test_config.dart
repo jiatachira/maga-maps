@@ -9,6 +9,11 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
+          const MethodChannel("lk.maga.maga/location"),
+          (call) async => null,
+        );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
           const MethodChannel('flutter.baseflow.com/geolocator'),
           (call) async =>
               call.method == 'isLocationServiceEnabled' ? false : null,

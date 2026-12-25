@@ -62,6 +62,16 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Read the system switch independently of Google Play Services.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "lk.maga.maga/location")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "enabled") {
+                    val manager = getSystemService(android.location.LocationManager::class.java)
+                    result.success(manager?.let {
+                        androidx.core.location.LocationManagerCompat.isLocationEnabled(it)
+                    })
+                } else result.notImplemented()
+            }
         UpdateInstaller(this).register(flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "lk.maga.maga/guidance")
             .setMethodCallHandler { call, result ->

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:maga/comparison.dart';
@@ -68,6 +69,71 @@ void main() {
     'longitude': 79.84446,
     'accuracy': 6.0,
   };
+  for (final fault in ['error', 'timeout', 'stale', 'imprecise']) {
+    testWidgets('Recover from $fault with Android GPS', (t) async {
+      final providers = <bool>[];
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'isLocationServiceEnabled') return true;
+        if (call.method == 'checkPermission') return 2;
+        if (call.method != 'getCurrentPosition') return null;
+        providers.add(call.arguments['forceLocationManager'] as bool);
+        if (providers.length > 1) {
+          return {...position, 'timestamp': clock.now().millisecondsSinceEpoch};
+        }
+        return switch (fault) {
+          'timeout' => Completer<Object>().future,
+          'stale' => {...position, 'timestamp': 1000},
+          'imprecise' => {...position, 'accuracy': 1100.0},
+          _ => throw PlatformException(code: 'LOCATION_ERROR'),
+        };
+      });
+      await t.pumpWidget(const Maga(tiles: false));
+      await t.pump();
+      if (fault == 'timeout') await t.pump(const Duration(seconds: 11));
+      await t.pumpAndSettle();
+      expect(providers, [false, true]);
+      expect(
+        t
+            .widget<FlutterMap>(find.byType(FlutterMap))
+            .mapController!
+            .camera
+            .center
+            .latitude,
+        closeTo(6.92496, .00001),
+      );
+    });
+  }
+
+  testWidgets(
+    'Turning Android location on retries on resume without prompting',
+    (t) async {
+      var enabled = false;
+      final calls = <String>[];
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('lk.maga.maga/location'),
+        (call) async => enabled,
+      );
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        calls.add(call.method);
+        if (call.method == 'checkPermission') return 2;
+        return position;
+      });
+      await t.pumpWidget(const Maga(tiles: false));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Turn on location'), findsOneWidget);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      enabled = true;
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(calls, ['checkPermission', 'getCurrentPosition']);
+      expect(find.textContaining('Turn on location'), findsNothing);
+    },
+  );
+
   testWidgets(
     'Launch requests foreground GPS, centres once and plans Smart from the fix',
     (t) async {

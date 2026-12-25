@@ -413,9 +413,9 @@ class _PlannerState extends State<Planner>
 
   // Keep the search screen open until a destination is chosen. A late GPS
   // response must never displace a manually picked origin or move a dragged map.
-  Future<void> centerOnLaunch() async {
+  Future<void> centerOnLaunch({bool prompt = true}) async {
     if (!mounted || !foreground || locating || start != null) return;
-    final point = await position(automatic: true);
+    final point = await position(automatic: true, prompt: prompt);
     if (!mounted || point == null || start != null || navigating) return;
     setState(() {
       gps = point;
@@ -591,6 +591,9 @@ class _PlannerState extends State<Planner>
         cues = VoiceCues();
         deviation = Deviation();
       }
+      if (retryLocation && !navigating && picking == null && start == null) {
+        centerOnLaunch(prompt: false);
+      }
       track();
     }
   }
@@ -746,12 +749,26 @@ class _PlannerState extends State<Planner>
     }
   }
 
-  Future<void> locationAccess() async {
-    if (!await Geolocator.isLocationServiceEnabled()) {
+  bool nativeGps = false;
+  bool retryLocation = false;
+
+  Future<bool> locationEnabled() async {
+    try {
+      final enabled = await const MethodChannel('lk.maga.maga/location')
+          .invokeMethod<bool>('enabled');
+      if (enabled != null) return enabled;
+    } on MissingPluginException {
+      // Other platforms use the plugin's own service check.
+    }
+    return Geolocator.isLocationServiceEnabled();
+  }
+
+  Future<void> locationAccess({bool prompt = true}) async {
+    if (!await locationEnabled()) {
       throw const TripError('Turn on location services or choose a pin.');
     }
     var access = await Geolocator.checkPermission();
-    if (access == LocationPermission.denied) {
+    if (prompt && access == LocationPermission.denied) {
       access = await Geolocator.requestPermission();
     }
     if (access == LocationPermission.deniedForever) {
@@ -760,49 +777,92 @@ class _PlannerState extends State<Planner>
       );
     }
     if (access == LocationPermission.denied) {
-      throw const TripError('You can choose a start on the map instead.');
+      throw const TripError(
+        'Allow location while using the app or choose a pin.',
+      );
     }
   }
 
-  Future<LatLng?> position({bool automatic = false}) async {
+  Future<Position> acquireFix(bool navigation) async {
+    // Try the other provider once if the first fix is stale, noisy or missing.
+    final preferred = nativeGps;
+    for (final native in [preferred, !preferred]) {
+      // The Android permission dialog can return just before resumed.
+      if (!mounted ||
+          (!foreground &&
+              WidgetsBinding.instance.lifecycleState !=
+                  AppLifecycleState.inactive)) {
+        throw const TripError('Tap My location to retry.');
+      }
+      try {
+        final p = await Geolocator.getCurrentPosition(
+          locationSettings: AndroidSettings(
+            forceLocationManager: native,
+            accuracy: LocationAccuracy.high,
+            intervalDuration: const Duration(seconds: 1),
+            maxUpdateAge: Duration.zero,
+            timeLimit: Duration(seconds: native ? 16 : 10),
+          ),
+        );
+        final age = clock.now().difference(p.timestamp);
+        if (!p.latitude.isFinite ||
+            !p.longitude.isFinite ||
+            p.latitude.abs() > 90 ||
+            p.longitude.abs() > 180 ||
+            age > const Duration(minutes: 2) ||
+            age < const Duration(seconds: -1)) {
+          throw const TripError(
+            'Waiting for current GPS. Tap My location to retry.',
+          );
+        }
+        if (!p.accuracy.isFinite ||
+            p.accuracy <= 0 ||
+            p.accuracy > 100 ||
+            (navigation && !MotionFilter().accept(p, clock.now()))) {
+          throw const TripError(
+            'Enable precise location and retry in an open area.',
+          );
+        }
+        nativeGps = native;
+        return p;
+      } on PermissionDeniedException {
+        rethrow;
+      } catch (_) {
+        if (native != preferred) rethrow;
+        if (!await locationEnabled()) {
+          throw const LocationServiceDisabledException();
+        }
+      }
+    }
+    throw const TripError('Tap My location to retry.');
+  }
+
+  String gpsMessage(Object e) {
+    if (e is TripError) return e.message;
+    if (e is LocationServiceDisabledException) {
+      return 'Turn on location services or choose a pin.';
+    }
+    if (e is PermissionDeniedException) {
+      return 'Allow location in Android app settings or choose a pin.';
+    }
+    if (e is TimeoutException) {
+      return 'GPS timed out. Try My location in an open area.';
+    }
+    return 'Check precise location access and tap My location to retry.';
+  }
+
+  Future<LatLng?> position({bool automatic = false, bool prompt = true}) async {
     if (locating) return null;
     setState(() => locating = true);
     try {
-      await locationAccess();
-      final p = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 18),
-        ),
-      );
-      if (starting && !MotionFilter().accept(p, DateTime.now())) {
-        throw const TripError(
-          'Waiting for accurate GPS. Try again in an open area.',
-        );
-      }
-      if (!p.latitude.isFinite ||
-          !p.longitude.isFinite ||
-          p.latitude.abs() > 90 ||
-          p.longitude.abs() > 180 ||
-          clock.now().difference(p.timestamp).abs() >
-              const Duration(minutes: 2)) {
-        throw const TripError(
-          'Waiting for a current GPS fix. Tap My location to retry.',
-        );
-      }
-      if (automatic) {
-        if (p.accuracy <= 0 || !p.accuracy.isFinite || p.accuracy > 100) {
-          throw const TripError(
-            'Location is approximate. Enable precise location or choose a start.',
-          );
-        }
-        lastFix = p.timestamp;
-      }
+      await locationAccess(prompt: prompt);
+      final p = await acquireFix(starting);
+      if (automatic) lastFix = p.timestamp;
+      retryLocation = false;
       return LatLng(p.latitude, p.longitude);
     } catch (e) {
-      final message = e is TripError
-          ? e.message
-          : 'GPS unavailable. Try again outdoors or choose a pin.';
+      final message = gpsMessage(e);
+      retryLocation = true;
       if (mounted && automatic) {
         setState(() => locationHint = message);
       } else if (mounted) {
@@ -857,7 +917,7 @@ class _PlannerState extends State<Planner>
     motion.reset();
   }
 
-  void track() {
+  void track({bool reconnect = false}) {
     if (!mounted ||
         preview ||
         !foreground ||
@@ -870,16 +930,26 @@ class _PlannerState extends State<Planner>
         widget.fixes ??
         Geolocator.getPositionStream(
           locationSettings: AndroidSettings(
+            forceLocationManager: nativeGps,
             accuracy: LocationAccuracy.bestForNavigation,
             distanceFilter: 0,
             intervalDuration: const Duration(seconds: 1),
           ),
         );
-    void lost() {
+    var retryUsed = reconnect;
+    void lost([Object? error]) {
       if (!mounted || epoch != trackingEpoch) return;
-      haltTracking();
+      setState(haltTracking); // Clear the stale speed while reconnecting.
+      if (!retryUsed && foreground && error is! PermissionDeniedException) {
+        nativeGps = !nativeGps;
+        final retryEpoch = trackingEpoch;
+        Future.delayed(const Duration(seconds: 1), () {
+          if (mounted && retryEpoch == trackingEpoch) track(reconnect: true);
+        });
+        return;
+      }
       if (navigating) stop();
-      notice('GPS unavailable. Check location access and try again.');
+      notice(gpsMessage(error ?? TimeoutException('GPS')));
     }
 
     stream = source.listen(
@@ -891,13 +961,14 @@ class _PlannerState extends State<Planner>
           return;
         }
         if (!motion.accept(p, clock.now())) return;
+        retryUsed = false;
         if (navigating) {
           onMotion(p);
         } else if (motion.ready) {
           begin(fix: p);
         }
       },
-      onError: (_) => lost(),
+      onError: lost,
       onDone: lost,
       cancelOnError: true,
     );
@@ -2103,7 +2174,7 @@ class _PlannerState extends State<Planner>
         ],
         if (!loading && error == null) ...[
           if (home) ...[
-            if (!isBike)
+            if (!isBike || locationHint != null)
               Text(
                 locationHint ?? 'Compare time, distance and fuel cost.',
                 style: const TextStyle(color: muted),

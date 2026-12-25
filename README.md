@@ -2,6 +2,8 @@
 
 A Flutter driving route planner for Android. On launch the app requests foreground location, centres on a recent precise GPS fix and keeps search available. If GPS is unavailable, the map opens in Colombo and you can choose a starting point manually. Dragging the map stops automatic centring.
 
+For GPS, turn on Android Location and give Maga Maps precise location access while using the app. If the initial lookup failed, return to the map after changing settings or tap **My location**. The app tries an alternate Android provider when a reading is stale, inaccurate or unavailable. It also attempts to reconnect after a tracking error. Navigation still requires a fresh fix within 25 metres.
+
 Choose a destination to plan from your recent location. Tap the start field to change it. Smart Route is selected by default for a new trip. The four cards share a two-column layout. Each distinct winning road appears once, with the selected route in front and other routes at 35% opacity. When multiple cards use the same road, the shared labels appear below the cards.
 
 ## Install and update
