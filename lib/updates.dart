@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -107,6 +108,13 @@ class AppUpdates extends ChangeNotifier {
   late SharedPreferencesAsync _prefs;
   late File _apk;
   String? installed;
+  String? _dismissed;
+  bool get showNotice => available != null && _dismissed != available!.version;
+  void dismissNotice() {
+    _dismissed = available?.version;
+    _refresh();
+  }
+
   AppRelease? available;
   bool busy = false, ready = false, _closed = false;
   double? progress;
@@ -137,13 +145,13 @@ class AppUpdates extends ChangeNotifier {
   }
 
   Future<void> check({bool automatic = false}) async {
-    if (busy || installed == null || _closed) return;
+    if (busy || installed == null || _closed || (automatic && ready)) return;
     busy = true;
     message = 'Checking GitHub…';
     _refresh();
     final client = _client();
     try {
-      final now = DateTime.now().millisecondsSinceEpoch;
+      final now = clock.now().millisecondsSinceEpoch;
       const key = 'stableRelease';
       if (automatic) {
         try {
@@ -151,9 +159,9 @@ class AppUpdates extends ChangeNotifier {
           final cache = await _prefs.getString(key);
           if (cache != null &&
               now >= last &&
-              now - last < Duration.millisecondsPerDay) {
+              now - last < Duration.millisecondsPerHour) {
             available = AppRelease.newer(cache, installed!);
-            message = '';
+            message = available == null ? 'You’re up to date.' : '';
             return;
           }
         } catch (_) {
@@ -230,6 +238,75 @@ class AppUpdates extends ChangeNotifier {
   }
 }
 
+class UpdateNotice extends StatelessWidget {
+  const UpdateNotice(this.updates, this.open, {super.key});
+  final AppUpdates updates;
+  final VoidCallback open;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: updates,
+    builder: (context, _) {
+      if (!updates.showNotice) return const SizedBox.shrink();
+      final colors = Theme.of(context).colorScheme;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Material(
+          color: colors.primaryContainer,
+          borderRadius: BorderRadius.circular(18),
+          clipBehavior: Clip.antiAlias,
+          child: Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: open,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.system_update_rounded,
+                          color: colors.onPrimaryContainer,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Maga Maps ${updates.available!.version} available',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: colors.onPrimaryContainer,
+                                ),
+                              ),
+                              Text(
+                                'View update  →',
+                                style: TextStyle(
+                                  color: colors.onPrimaryContainer,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Dismiss update',
+                onPressed: updates.dismissNotice,
+                icon: Icon(Icons.close, color: colors.onPrimaryContainer),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
 class UpdatePanel extends StatelessWidget {
   const UpdatePanel(this.updates, {super.key});
   final AppUpdates updates;
@@ -244,9 +321,7 @@ class UpdatePanel extends StatelessWidget {
         children: [
           Text('App updates', style: Theme.of(context).textTheme.titleMedium),
           if (updates.installed != null)
-            Text(
-              'Maga Maps ${updates.installed} · Checks GitHub daily on launch',
-            ),
+            Text('Maga Maps ${updates.installed} · Checks GitHub while open'),
           if (release != null) ...[
             const SizedBox(height: 8),
             Text(

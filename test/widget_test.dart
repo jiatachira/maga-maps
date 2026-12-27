@@ -71,6 +71,61 @@ void main() {
     'longitude': 79.84446,
     'accuracy': 6.0,
   };
+  testWidgets(
+    'Saved places uses a fresh point, rejects stale GPS and keeps the named place',
+    (t) async {
+      var age = 0;
+      var lat = 6.92496;
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'isLocationServiceEnabled') return true;
+        if (call.method == 'checkPermission') return 2;
+        if (call.method == 'getCurrentPosition') {
+          return {
+            ...position,
+            'latitude': lat,
+            'timestamp': clock
+                .now()
+                .subtract(Duration(seconds: age))
+                .millisecondsSinceEpoch,
+          };
+        }
+        return null;
+      });
+      Future<void> tap(Finder f) async {
+        await t.tap(f);
+        await t.pumpAndSettle();
+      }
+
+      await t.pumpWidget(const Maga(tiles: false));
+      await t.pumpAndSettle();
+      await tap(find.byTooltip('Saved places'));
+      lat = 7.12345;
+      age = 30;
+      await tap(find.text('Save current location'));
+      expect(find.textContaining('Waiting for current GPS'), findsOneWidget);
+      expect(find.text('Save location'), findsNothing);
+      age = 0;
+      await tap(find.text('Save current location'));
+      expect(find.text('7.12345, 79.84446'), findsOneWidget);
+      await tap(find.text('Cancel'));
+      expect(find.text('Location saved'), findsNothing);
+      await tap(find.text('Save current location'));
+      await t.enterText(find.byType(TextField), 'My workshop');
+      await tap(find.text('Save location'));
+      expect(find.text('My workshop'), findsOneWidget);
+      await tap(find.text('Save current location'));
+      expect(find.text('Already saved as My workshop'), findsOneWidget);
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pumpWidget(const Maga(tiles: false));
+      await t.pumpAndSettle();
+      await tap(find.byTooltip('Saved places'));
+      expect(find.text('My workshop'), findsOneWidget);
+      expect(find.text('7.12345, 79.84446'), findsOneWidget);
+    },
+  );
+
   for (final fault in ['error', 'timeout', 'stale', 'imprecise']) {
     testWidgets('Recover from $fault with Android GPS', (t) async {
       final providers = <bool>[];
@@ -596,7 +651,6 @@ void main() {
       Future<void> chooseTheme(String label) async {
         await tap(find.byTooltip('Me'));
         await tap(find.text('Navigation settings'));
-        await tap(find.byType(DropdownButtonFormField<Appearance>));
         await tap(find.text(label).last);
         await tap(find.text('Save navigation settings'));
       }
@@ -627,6 +681,41 @@ void main() {
       );
     },
   );
+
+  testWidgets('Small screen keeps Save visible and closing discards edits', (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 570);
+    addTearDown(t.view.reset);
+    await t.pumpWidget(const Maga(tiles: false));
+    await t.pumpAndSettle();
+    Future<void> tap(Finder f) async {
+      await t.ensureVisible(f);
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    for (var i = 0; i < 2; i++) {
+      await tap(find.byTooltip('Me'));
+      await tap(find.text('Navigation settings'));
+      expect(
+        t
+            .widget<SwitchListTile>(
+              find.widgetWithText(SwitchListTile, 'Auto-start'),
+            )
+            .value,
+        false,
+      );
+      await tap(find.text('Auto-start'));
+      await tap(find.text('Dark'));
+      expect(
+        find.text('Save navigation settings').hitTestable(),
+        findsOneWidget,
+      );
+      await tap(find.byTooltip('Close'));
+    }
+  });
 
   testWidgets('Avoid narrow roads persists after restart', (t) async {
     for (var run = 0; run < 2; run++) {

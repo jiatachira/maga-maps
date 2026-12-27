@@ -6,6 +6,8 @@ For GPS, turn on Android Location and give Maga Maps precise location access whi
 
 Choose Car, Bike or Walk. Search with **Directions** or the microphone. Android handles speech recognition and may process audio online. Tap Home or Work to save a shortcut and hold to change it. Recent destinations are stored locally when trip history is enabled. Clear them separately from **Me**. The profile icon opens **Me** with vehicle settings, current month estimates, parking, trip history and app updates.
 
+Open **Saved places → Save current location** to name a fresh GPS position. Review its accuracy before saving. This does not change your route or parking spot. Under **Me → Navigation settings**, choose a map theme and guidance preferences, then tap **Save navigation settings**.
+
 ## Choosing a road
 
 The OpenStreetMap build starts with Smart Route for vehicles or Fastest for walking. Tap a road or time bubble or swipe sideways on the summary. The selected route appears in blue. Badges identify the categories it wins and estimates compare it to your previous selection. All category winners are kept and distinct alternatives are added when available. Time bubbles can be hidden when space is limited. Swipe down to collapse the summary. Swipe up or tap the arrow for all roads, route preferences, stops, preview and directions. Share route opens the Android share sheet with endpoint and stop coordinates, a road name and estimates. Other apps may recalculate a different path.
@@ -30,7 +32,7 @@ The default OpenStreetMap tiles use a local day/night colour treatment on both m
 
 [Download the latest Android APK](https://github.com/jiatachira/maga-maps/releases/latest) from the release assets. Install version 0.6.0 or later once by hand. This testing build uses OpenStreetMap without Google API keys or live traffic. Compare Fastest, Shortest, Fuel Saver and Smart Route, select a road and tap Start for foreground navigation. Two or more cards may show the same road.
 
-Open **Me → App updates → Check for updates** while parked. The app also checks GitHub on launch and caches successful results for 24 hours. A badge on the profile icon signals an update. The check sends no routes, search terms or location to GitHub.
+Open **Me → App updates → Check for updates** while parked. The app checks GitHub on launch, resume and hourly while open outside guidance. Successful results are cached for one hour. Tap the home screen update notice to review a release, or dismiss it for this session. A badge remains on the profile icon. The check sends no routes, search terms or location to GitHub.
 
 Tap **Download and install** to fetch the APK. If Android asks, allow installs from Maga Maps, return to the app and tap **Install update**. Android asks you to confirm installation. Only enable this permission for apps you trust. You can disable it again after installation.
 

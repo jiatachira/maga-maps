@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
+import 'package:flutter/material.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -76,6 +78,46 @@ void main() {
     messenger.setMockMethodCallHandler(channel, null);
     await apk.parent.delete(recursive: true);
   });
+  testWidgets(
+    'Update notice opens on tap, dismisses for one release and refreshes hourly',
+    (t) async {
+      var checks = 0, opens = 0;
+      var now = DateTime(2026, 1, 1);
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => {'path': apk.path, 'version': '2.0.2'},
+      );
+      final updates = AppUpdates(
+        createClient: () => MockClient((request) async {
+          expect(request.url.host, 'api.github.com');
+          return http.Response(feed(version: '2.0.${2 + ++checks}'), 200);
+        }),
+      );
+      await withClock(Clock(() => now), () async {
+        await updates.initialize(SharedPreferencesAsync());
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: UpdateNotice(updates, () => opens++)),
+          ),
+        );
+        expect(find.text('Maga Maps 2.0.3 available'), findsOneWidget);
+        await t.tap(find.textContaining('View update'));
+        expect(opens, 1);
+        await t.tap(find.byTooltip('Dismiss update'));
+        await updates.check(automatic: true);
+        await t.pumpAndSettle();
+        expect(checks, 1);
+        expect(find.textContaining('View update'), findsNothing);
+        now = now.add(const Duration(hours: 1));
+        await updates.check(automatic: true);
+        await t.pumpAndSettle();
+        expect(find.text('Maga Maps 2.0.4 available'), findsOneWidget);
+        expect(checks, 2);
+        updates.dispose();
+      });
+    },
+  );
+
   test('truncated and corrupted downloads leave no installer file', () async {
     final release = AppRelease.newer(feed(), '0.6.0')!;
     for (final contents in [

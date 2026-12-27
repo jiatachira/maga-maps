@@ -1158,17 +1158,21 @@ class _PlannerState extends State<Planner>
         setState(recent.clear);
         save();
       case 'updates':
-        showModalBottomSheet<void>(
-          context: context,
-          showDragHandle: true,
-          builder: (_) => SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(18),
-              child: UpdatePanel(updates),
-            ),
-          ),
-        );
+        showUpdates();
     }
+  }
+
+  void showUpdates() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(18),
+          child: UpdatePanel(updates),
+        ),
+      ),
+    );
   }
 
   Widget homeDock() => Row(
@@ -1636,7 +1640,7 @@ class _PlannerState extends State<Planner>
   bool avoidNarrow = false;
   Appearance appearance = Appearance.auto;
   bool night = nightAt(clock.now());
-  Timer? nightTimer, speedTimeout;
+  Timer? nightTimer, speedTimeout, releaseTimer;
   int? speed;
 
   void refreshNight() {
@@ -1790,6 +1794,9 @@ class _PlannerState extends State<Planner>
     );
     loadSettings();
     updates.initialize(storage);
+    releaseTimer = Timer.periodic(const Duration(hours: 1), (_) {
+      if (foreground && !navigating) updates.check(automatic: true);
+    });
   }
 
   Future<void> loadSettings() async {
@@ -1852,7 +1859,7 @@ class _PlannerState extends State<Planner>
     }
   }
 
-  Future<void> save() async {
+  Future<void> save({bool reportFailure = false}) async {
     try {
       await storage.setString(
         'prefs',
@@ -1880,6 +1887,7 @@ class _PlannerState extends State<Planner>
         }),
       );
     } catch (_) {
+      if (reportFailure) rethrow;
       if (mounted) notice('Could not save changes to this device.');
     }
   }
@@ -1901,6 +1909,7 @@ class _PlannerState extends State<Planner>
     glide.dispose();
     playback.dispose();
     nightTimer?.cancel();
+    releaseTimer?.cancel();
     updates.dispose();
     roadHits.dispose();
     refreshTiles.close();
@@ -1929,7 +1938,10 @@ class _PlannerState extends State<Planner>
         });
       }
     }
-    if (foreground) refreshNight();
+    if (foreground) {
+      refreshNight();
+      if (!navigating) updates.check(automatic: true);
+    }
     if (preview) {
       if (!foreground) playback.stop();
       if (foreground) cameraFrame();
@@ -1978,6 +1990,33 @@ class _PlannerState extends State<Planner>
     picking = null;
   }
 
+  Future<(LatLng, double)> readBookmark() async {
+    if (locating) {
+      throw const TripError('GPS is starting. Try again in a moment.');
+    }
+    setState(() => locating = true);
+    try {
+      await locationAccess();
+      final fix = await acquireFix(false, maxAge: const Duration(seconds: 15));
+      return (pointOf(fix), fix.accuracy);
+    } catch (e) {
+      throw TripError(gpsMessage(e));
+    } finally {
+      if (mounted) setState(() => locating = false);
+    }
+  }
+
+  Future<void> storeBookmark(Place place) async {
+    if (!mounted) return;
+    setState(() => saved.insert(0, place));
+    try {
+      await save(reportFailure: true);
+    } catch (_) {
+      if (mounted) setState(() => saved.remove(place));
+      throw const TripError('Could not save this location. Try again.');
+    }
+  }
+
   Future<void> choose(
     bool origin, {
     String? query,
@@ -1994,6 +2033,8 @@ class _PlannerState extends State<Planner>
           saved: saved,
           origin: origin,
           savedOnly: bookmarks,
+          readCurrent: bookmarks ? readBookmark : null,
+          storeCurrent: bookmarks ? storeBookmark : null,
           query: query,
           recent: origin ? const [] : recent,
           category: category,
@@ -2162,7 +2203,10 @@ class _PlannerState extends State<Planner>
     }
   }
 
-  Future<Position> acquireFix(bool navigation) async {
+  Future<Position> acquireFix(
+    bool navigation, {
+    Duration maxAge = const Duration(minutes: 2),
+  }) async {
     // Try the other provider once if the first fix is stale, noisy or missing.
     final preferred = nativeGps;
     for (final native in [preferred, !preferred]) {
@@ -2188,7 +2232,7 @@ class _PlannerState extends State<Planner>
             !p.longitude.isFinite ||
             p.latitude.abs() > 90 ||
             p.longitude.abs() > 180 ||
-            age > const Duration(minutes: 2) ||
+            age > maxAge ||
             age < const Duration(seconds: -1)) {
           throw const TripError(
             'Waiting for current GPS. Tap My location to retry.',
@@ -2788,103 +2832,288 @@ class _PlannerState extends State<Planner>
     final options = await showModalBottomSheet<(bool, bool, bool, Appearance)>(
       context: context,
       isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, update) => SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+      useSafeArea: true,
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) {
+          final colors = Theme.of(ctx).colorScheme;
+          Widget card(List<Widget> children) => Material(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(22),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                for (final (i, row) in children.indexed) ...[
+                  if (i > 0)
+                    Divider(
+                      height: 1,
+                      indent: 64,
+                      color: colors.outlineVariant.withValues(alpha: .45),
+                    ),
+                  row,
+                ],
+              ],
+            ),
+          );
+          Widget heading(String label) => Padding(
+            padding: const EdgeInsets.fromLTRB(6, 18, 0, 8),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: colors.primary,
+              ),
+            ),
+          );
+          Widget symbol(IconData icon, Color tint) => CircleAvatar(
+            radius: 18,
+            backgroundColor: tint.withValues(alpha: .12),
+            child: Icon(
+              icon,
+              color: night ? Color.lerp(tint, Colors.white, .45) : tint,
+              size: 20,
+            ),
+          );
+          Widget setting(
+            String label,
+            String detail,
+            IconData icon,
+            Color tint,
+            bool value,
+            ValueChanged<bool> change,
+          ) => SwitchListTile.adaptive(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 3,
+            ),
+            secondary: symbol(icon, tint),
+            title: Text(
+              label,
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+            ),
+            subtitle: Text(
+              detail,
+              style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+            ),
+            value: value,
+            onChanged: (v) => update(() => change(v)),
+          );
+          Widget themeButton(Appearance a) {
+            final selected = a == themeChoice;
+            final icon = switch (a) {
+              Appearance.light => Icons.light_mode_outlined,
+              Appearance.dark => Icons.dark_mode_outlined,
+              Appearance.auto => Icons.brightness_auto_outlined,
+              Appearance.system => Icons.phone_android_rounded,
+            };
+            return Expanded(
+              child: Semantics(
+                selected: selected,
+                button: true,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  decoration: BoxDecoration(
+                    color: selected ? colors.primaryContainer : colors.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: selected ? colors.primary : colors.outlineVariant,
+                      width: selected ? 1.6 : 1,
+                    ),
+                  ),
+                  child: TextButton(
+                    onPressed: () => update(() => themeChoice = a),
+                    style: TextButton.styleFrom(
+                      foregroundColor: selected
+                          ? colors.onPrimaryContainer
+                          : colors.onSurface,
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 12,
+                        horizontal: 4,
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(icon, size: 22),
+                        const SizedBox(height: 4),
+                        Text(
+                          a.label,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontWeight: selected
+                                ? FontWeight.bold
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+
+          return FractionallySizedBox(
+            heightFactor: .94,
+            child: SafeArea(
+              top: false,
               child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('Navigation settings', style: title),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Auto-start'),
-                    subtitle: const Text(
-                      'With a selected route, start after 5 seconds above 10 km/h. Keep the app open.',
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 10, 6),
+                    child: Row(
+                      children: [
+                        const Expanded(
+                          child: Text('Navigation settings', style: title),
+                        ),
+                        IconButton.filledTonal(
+                          tooltip: 'Close',
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                      ],
                     ),
-                    value: auto,
-                    onChanged: (value) => update(() => auto = value),
                   ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Voice guidance'),
-                    value: sound,
-                    onChanged: (value) => update(() => sound = value),
-                  ),
-                  if (!api.google)
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Avoid narrow roads'),
-                      subtitle: const Text(
-                        'Prefer wider roads. Width data is incomplete and narrow sections may remain.',
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          heading('On the road'),
+                          card([
+                            setting(
+                              'Auto-start',
+                              'Above 10 km/h for 5 seconds with a route selected and the app open.',
+                              Icons.play_arrow_rounded,
+                              blue,
+                              auto,
+                              (v) => auto = v,
+                            ),
+                            setting(
+                              'Voice guidance',
+                              'Hear upcoming turns.',
+                              Icons.volume_up_rounded,
+                              green,
+                              sound,
+                              (v) => sound = v,
+                            ),
+                            if (!api.google)
+                              setting(
+                                'Avoid narrow roads',
+                                'Prefer wider roads where width data is available.',
+                                Icons.alt_route_rounded,
+                                blue,
+                                narrow,
+                                (v) => narrow = v,
+                              ),
+                            setting(
+                              'Speed warnings',
+                              'Use mapped limits when available. Follow road signs.',
+                              Icons.speed_rounded,
+                              const Color(0xffbb6500),
+                              alerts,
+                              (v) => alerts = v,
+                            ),
+                          ]),
+                          heading('Map appearance'),
+                          Row(
+                            children: [
+                              themeButton(Appearance.light),
+                              const SizedBox(width: 8),
+                              themeButton(Appearance.dark),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              themeButton(Appearance.system),
+                              const SizedBox(width: 8),
+                              themeButton(Appearance.auto),
+                            ],
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(6, 10, 6, 0),
+                            child: Text(
+                              switch (themeChoice) {
+                                Appearance.auto => 'Follows daylight and ambient light when available.',
+                                Appearance.system =>
+                                  'Matches your phone’s theme.',
+                                Appearance.light => 'Always use the light map.',
+                                Appearance.dark => 'Always use the dark map.',
+                              },
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          heading('Trips and alerts'),
+                          card([
+                            setting(
+                              'Save trip history',
+                              'Store trips on this device. Manage them in Trip history.',
+                              Icons.history_rounded,
+                              blue,
+                              historyOn,
+                              (v) => historyOn = v,
+                            ),
+                            ListTile(
+                              leading: symbol(Icons.auto_awesome, green),
+                              title: const Text('Smart Drive Assist'),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: assistSettings,
+                            ),
+                            ListTile(
+                              leading: symbol(Icons.system_update, blue),
+                              title: const Text('App updates'),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: showUpdates,
+                            ),
+                            if (api.google)
+                              ListTile(
+                                title: const Text('Licences'),
+                                onTap: () => showLicensePage(
+                                  context: ctx,
+                                  applicationName: 'Maga Maps',
+                                ),
+                              ),
+                          ]),
+                          const Padding(
+                            padding: EdgeInsets.fromLTRB(6, 14, 6, 0),
+                            child: Text(
+                              'The screen stays awake during guidance. Pan or zoom, then tap Re-center to follow your vehicle.',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
                       ),
-                      value: narrow,
-                      onChanged: (value) => update(() => narrow = value),
                     ),
-                  SwitchListTile(
-                    title: const Text('Speed warnings'),
-                    subtitle: const Text(
-                      'Use mapped limits when available. Follow road signs.',
-                    ),
-                    value: alerts,
-                    onChanged: (v) => update(() => alerts = v),
                   ),
-                  SwitchListTile(
-                    title: const Text('Save trip history'),
-                    subtitle: const Text(
-                      'Record trips on this device. Delete entries in Trip history.',
-                    ),
-                    value: historyOn,
-                    onChanged: (v) => update(() => historyOn = v),
-                  ),
-                  DropdownButtonFormField<Appearance>(
-                    initialValue: themeChoice,
-                    decoration: const InputDecoration(labelText: 'Theme'),
-                    items: [
-                      for (final a in Appearance.values)
-                        DropdownMenuItem(value: a, child: Text(a.label)),
-                    ],
-                    onChanged: (a) =>
-                        update(() => themeChoice = a ?? themeChoice),
-                  ),
-                  const SizedBox(height: 8),
-                  if (themeChoice == Appearance.auto)
-                    const Text(
-                      'Auto uses daylight and ambient light when available.',
-                    ),
-                  const Text(
-                    'The display stays awake only during guidance. Pan or zoom to explore, then tap Re-center.',
-                  ),
-                  const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: () =>
-                        Navigator.pop(ctx, (auto, sound, narrow, themeChoice)),
-                    child: const Text('Save navigation settings'),
-                  ),
-                  const Divider(height: 28),
-                  ListTile(
-                    leading: const Icon(Icons.auto_awesome),
-                    title: const Text("Smart Drive Assist"),
-                    onTap: assistSettings,
-                  ),
-                  UpdatePanel(updates),
-                  if (api.google)
-                    TextButton(
-                      onPressed: () => showLicensePage(
-                        context: context,
-                        applicationName: 'Maga Maps',
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 52),
+                        ),
+                        onPressed: () => Navigator.pop(ctx, (
+                          auto,
+                          sound,
+                          narrow,
+                          themeChoice,
+                        )),
+                        icon: const Icon(Icons.check_rounded),
+                        label: const Text('Save navigation settings'),
                       ),
-                      child: const Text('Licences'),
                     ),
+                  ),
                 ],
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
     if (!mounted || options == null) return;
     bool enable = options.$1;
@@ -3863,6 +4092,7 @@ class _PlannerState extends State<Planner>
         children: [
           if (locationHint != null)
             Text(locationHint!, style: const TextStyle(fontSize: 12)),
+          UpdateNotice(updates, showUpdates),
           homeDock(),
         ],
       );

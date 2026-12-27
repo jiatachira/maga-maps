@@ -121,6 +121,8 @@ class Finder extends StatefulWidget {
     this.recent = const [],
     this.query,
     this.savedOnly = false,
+    this.readCurrent,
+    this.storeCurrent,
     this.category,
     this.tiles = true,
   });
@@ -130,6 +132,8 @@ class Finder extends StatefulWidget {
   final String? query, shortcut;
   final List<Place> recent;
   final bool origin, savedOnly, tiles;
+  final Future<(LatLng, double)> Function()? readCurrent;
+  final Future<void> Function(Place)? storeCurrent;
   final Nearby? category;
   @override
   State<Finder> createState() => _FinderState();
@@ -143,6 +147,82 @@ class _FinderState extends State<Finder> {
   String? message;
   bool waiting = false, sriLanka = true;
   int request = 0;
+
+  Future<void> saveHere() async {
+    if (waiting) return;
+    setState(() {
+      waiting = true;
+      message = null;
+    });
+    try {
+      final (point, accuracy) = await widget.readCurrent!();
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      for (final place in widget.saved) {
+        if (place.point == point) {
+          message = 'Already saved as ${place.name}';
+          return;
+        }
+      }
+      final detail =
+          '${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)}';
+      setState(() => waiting = false);
+      var name = '';
+      final label = await showDialog<String>(
+        context: context,
+        builder: (ctx) {
+          void submit() => Navigator.pop(
+            ctx,
+            name.trim().isEmpty ? 'Saved location' : name.trim(),
+          );
+          return AlertDialog(
+            scrollable: true,
+            title: const Text('Save current location'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(detail),
+                Text(
+                  'GPS ±${accuracy.round()} m${accuracy > 15 ? " · Low accuracy" : ""}',
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  autofocus: true,
+                  maxLength: 60,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    labelText: 'Place name',
+                    hintText: 'Saved location',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (v) => name = v,
+                  onSubmitted: (_) => submit(),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: submit,
+                child: const Text('Save location'),
+              ),
+            ],
+          );
+        },
+      );
+      if (!mounted || label == null) return;
+      await widget.storeCurrent!(Place(label, point, detail));
+      message = 'Location saved';
+    } on TripError catch (e) {
+      message = e.message;
+    } finally {
+      if (mounted) setState(() => waiting = false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -429,6 +509,20 @@ class _FinderState extends State<Finder> {
               child: ListView(
                 controller: scroll,
                 children: [
+                  if (widget.savedOnly &&
+                      widget.readCurrent != null &&
+                      widget.storeCurrent != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      child: FilledButton.icon(
+                        icon: const Icon(Icons.my_location_rounded),
+                        onPressed: waiting ? null : saveHere,
+                        label: const Text('Save current location'),
+                      ),
+                    ),
                   if (!widget.savedOnly) ...[
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 3, 8, 5),
@@ -480,7 +574,7 @@ class _FinderState extends State<Finder> {
                       const Padding(
                         padding: EdgeInsets.all(32),
                         child: Text(
-                          'Choose a destination and tap the bookmark to save it here.',
+                          'Save where you are now or bookmark a destination to find it here.',
                         ),
                       ),
                   ],
