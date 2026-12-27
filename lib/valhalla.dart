@@ -1,6 +1,6 @@
 part of 'trips.dart';
 
-enum TravelMode { car, motorcycle }
+enum TravelMode { car, motorcycle, walk }
 
 bool _bikeAllowed(Json trip, Json leg, List<Json> maneuvers) {
   // Avoidance is a preference on the public server. Check every alternative
@@ -72,6 +72,11 @@ List<Drive> _directions(Json response, TravelMode mode, int expectedLegs) {
       for (final leg in legs) {
         final maneuvers = (leg['maneuvers'] as List).cast<Json>();
         if (maneuvers.length < 2 ||
+            mode == TravelMode.walk &&
+                maneuvers.any(
+                  (m) =>
+                      m['travel_mode'] != 'pedestrian' || m['highway'] == true,
+                ) ||
             bike && !_bikeAllowed(trip, leg, maneuvers)) {
           throw const FormatException('Invalid route leg');
         }
@@ -107,7 +112,9 @@ List<Drive> _directions(Json response, TravelMode mode, int expectedLegs) {
   }
   if (routes.isEmpty) {
     throw TripError(
-      bike
+      mode == TravelMode.walk
+          ? 'No walking route found. Try a nearby entrance.'
+          : bike
           ? 'No verified bike route without expressways or tolls. Try a nearby local road.'
           : 'No accessible route. Choose a nearby road or entrance.',
     );

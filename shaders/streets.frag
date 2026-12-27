@@ -19,19 +19,19 @@ void main() {
   float highway = smoothstep(.09,.24,c.r-c.g)*smoothstep(.76,.92,c.r);
   float ink = 1.-smoothstep(.13,.61,y);
 
-  vec3 day = mix(vec3(.26,.32,.39),vec3(.930,.936,.945),shade);
+  vec3 day = mix(vec3(.26,.32,.39),vec3(.953,.949,.933),shade);
   day = mix(day,vec3(1.),paper);
-  day = mix(day,vec3(.54,.79,.97)+(y-.8)*.7,water);
-  day = mix(day,vec3(.70,.88,.71)+(y-.79)*.85,park);
-  day = mix(day,vec3(1.,.92,.73)+(y-.87)*.45,warm);
+  day = mix(day,vec3(.678,.867,.988)+(y-.8)*.7,water);
+  day = mix(day,vec3(.835,.922,.788)+(y-.79)*.85,park);
+  day = mix(day,vec3(1.,.906,.678)+(y-.87)*.45,warm);
   day = mix(day,vec3(1.,.77,.39)+(y-.76)*.55,highway);
   day = mix(day, vec3(.12,.18,.24)+c*.18, ink);
 
-  vec3 dark = mix(vec3(.71,.77,.855),vec3(.115,.15,.205),shade);
-  dark = mix(dark,vec3(.265,.32,.41),paper);
-  dark = mix(dark,vec3(.045,.205,.35)+(y-.80)*.23,water);
-  dark = mix(dark,vec3(.095,.27,.235)+(y-.8)*.32,park);
-  dark = mix(dark,vec3(.57,.55,.46),warm);
+  vec3 dark = mix(vec3(.71,.77,.855),vec3(.090,.106,.141),shade);
+  dark = mix(dark,vec3(.204,.235,.286),paper);
+  dark = mix(dark,vec3(.090,.212,.318)+(y-.80)*.23,water);
+  dark = mix(dark,vec3(.125,.231,.192)+(y-.8)*.32,park);
+  dark = mix(dark,vec3(.392,.325,.216),warm);
   dark = mix(dark,vec3(.84,.62,.31),highway);
   dark = mix(dark,vec3(.98,.99,1.)-c*.15,1.-smoothstep(.36,.67,y));
   fragColor = vec4(clamp(mix(day,dark,night),0.,1.)*pixel.a,pixel.a);

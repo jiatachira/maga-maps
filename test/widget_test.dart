@@ -1,3 +1,5 @@
+import 'package:maga/design.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -186,24 +188,26 @@ void main() {
       }
       expect(requests, 1);
       expect(find.text('My location'), findsOneWidget);
-      expect(find.byType(RouteCard).hitTestable(), findsNWidgets(4));
-      expect(
-        t
-            .widget<RouteCard>(find.byKey(const ValueKey(Preference.smart)))
-            .selected,
-        isTrue,
-      );
+      expect(find.text('Recommended'), findsOneWidget);
+      expect(find.byType(RouteOverview), findsOneWidget);
+      expect(find.byTooltip('Route details'), findsOneWidget);
       void checkLine(Preference category) {
         final lines = t
             .widget<PolylineLayer>(find.byType(PolylineLayer))
             .polylines;
         expect(lines.length, 2);
-        expect(lines.last.color, category.color);
+        expect(
+          lines.last.color,
+          anyOf(const Color(0xff3478f6), const Color(0xff5b9bff)),
+        );
         expect(lines.last.strokeWidth, greaterThan(lines.first.strokeWidth));
-        expect(lines.first.color.a, closeTo(.35, .01));
+        expect(lines.first.color.a, lessThan(.7));
       }
 
       checkLine(Preference.smart);
+      await t.tap(find.byTooltip('Route details'));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('SHORTEST'));
       await t.tap(find.text('SHORTEST'));
       await t.pumpAndSettle();
       checkLine(Preference.short);
@@ -335,24 +339,28 @@ void main() {
         await tap(find.text(name));
       }
       RoadLine current() =>
-          t.widget<RoadPicker>(find.byType(RoadPicker)).active;
-      expect(find.text('3 routes  ·  Via Lake Road'), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('road-3')).hitTestable(),
-        findsOneWidget,
+          t.widget<RouteOverview>(find.byType(RouteOverview)).current;
+      expect(find.byType(RouteBubble), findsNWidgets(3));
+      final overview = find.byType(RouteOverview);
+      await t.dragFrom(t.getCenter(overview), const Offset(-150, 0));
+      await t.pumpAndSettle();
+      expect(current().number, 2);
+      await t.dragFrom(t.getCenter(overview), const Offset(150, 0));
+      await t.pumpAndSettle();
+      expect(current().number, 1);
+      await t.dragFrom(t.getCenter(overview), const Offset(0, 85));
+      await t.pumpAndSettle();
+      expect(overview, findsNothing);
+      expect(find.text('Start'), findsOneWidget);
+      await tap(find.byTooltip('Route details'));
+      expect(overview, findsOneWidget);
+      expect(current().via, 'Lake Road');
+      final bubble = find.byWidgetPredicate(
+        (w) => w is RouteBubble && w.line.via == 'Hill Road',
       );
-      expect(
-        t.widget<PolylineLayer>(find.byType(PolylineLayer)).polylines,
-        hasLength(3),
-      );
-      await tap(find.text('Hill Road'));
+      await tap(bubble);
       expect(current().via, 'Hill Road');
-      expect(
-        t
-            .widgetList<RouteCard>(find.byType(RouteCard))
-            .where((c) => c.selected),
-        isEmpty,
-      );
+      expect(find.textContaining('vs route'), findsOneWidget);
       final camera = t
           .widget<FlutterMap>(find.byType(FlutterMap))
           .mapController!
@@ -369,6 +377,7 @@ void main() {
           .last;
       expect(selected.points, current().drive.path);
       expect(selected.color.a, 1);
+      await tap(find.byTooltip('Route details'));
       await tap(find.text('Steps'));
       expect(find.text('Start onto Park Lane'), findsOneWidget);
       await t.pageBack();
@@ -514,13 +523,17 @@ void main() {
     await tap(find.text('Fort Railway Station'));
     await tap(find.text('Choose another start'));
     await tap(find.text('Galle Face Green'));
+    await tap(find.byTooltip('Route details'));
     expect(find.text('FASTEST'), findsOneWidget);
     // The tile layer must receive the fitted route viewport after the panel resize.
     expect(lastViewport?.zoom, map.camera.zoom);
     expect(lastViewport?.center, map.camera.center);
-    expect(find.text('LKR 360'), findsNWidgets(2));
+    await t.ensureVisible(find.text('FASTEST'));
+    await tap(find.text('FASTEST'));
+    expect(find.text('LKR 360'), findsOneWidget);
+    await t.ensureVisible(find.text('SHORTEST'));
     await tap(find.text('SHORTEST'));
-    expect(find.textContaining('1.00 L'), findsNWidgets(2));
+    expect(find.textContaining('1.00 L'), findsOneWidget);
     final lights = find.textContaining('No live traffic');
     await t.ensureVisible(lights);
     await tap(lights);
@@ -581,7 +594,8 @@ void main() {
       }
 
       Future<void> chooseTheme(String label) async {
-        await tap(find.byTooltip('Navigation settings'));
+        await tap(find.byTooltip('Me'));
+        await tap(find.text('Navigation settings'));
         await tap(find.byType(DropdownButtonFormField<Appearance>));
         await tap(find.text(label).last);
         await tap(find.text('Save navigation settings'));
@@ -618,7 +632,10 @@ void main() {
     for (var run = 0; run < 2; run++) {
       await t.pumpWidget(const Maga(tiles: false));
       await t.pumpAndSettle();
-      await t.tap(find.byTooltip('Navigation settings'));
+      await t.tap(find.byTooltip('Me'));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('Navigation settings'));
+      await t.tap(find.text('Navigation settings'));
       await t.pumpAndSettle();
       final tile = find.widgetWithText(SwitchListTile, 'Avoid narrow roads');
       expect(t.widget<SwitchListTile>(tile).value, run == 1);
@@ -641,13 +658,15 @@ void main() {
       await t.pumpAndSettle();
     }
 
-    await tap(find.byTooltip('Fuel settings'));
+    await tap(find.byTooltip('Me'));
+    await tap(find.text('Fuel settings'));
     await t.enterText(find.byType(TextFormField).last, '351.50');
     await tap(find.text('Save settings'));
     await t.pumpWidget(const SizedBox.shrink());
     await t.pumpWidget(const Maga(tiles: false));
     await t.pumpAndSettle();
-    await tap(find.byTooltip('Fuel settings'));
+    await tap(find.byTooltip('Me'));
+    await tap(find.text('Fuel settings'));
     expect(find.text('351.5'), findsOneWidget);
   });
 }

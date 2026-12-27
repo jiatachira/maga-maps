@@ -288,7 +288,7 @@ void main() {
   });
 
   testWidgets(
-    'All four cards, tap focus, idle settings re-rank without another request',
+    'All four preferences, tap focus, idle settings re-rank without another request',
     (t) async {
       SharedPreferencesAsyncPlatform.instance =
           InMemorySharedPreferencesAsync.empty();
@@ -318,23 +318,24 @@ void main() {
       ]) {
         await tap(find.text(name));
       }
-      expect(find.byType(RouteCard), findsNWidgets(4));
+      await tap(find.byTooltip('Route details'));
+      expect(find.byType(ChoiceChip), findsNWidgets(4));
+      await tap(find.text('SHORTEST'));
       expect(find.text('LKR 420'), findsOneWidget);
-      expect(find.text('12.00 km  ·  1.20 L'), findsOneWidget);
+      await tap(find.text('FUEL SAVER'));
+      expect(find.textContaining('1.20 L'), findsOneWidget);
       expect(find.textContaining('unpaved'), findsOneWidget);
       for (final m in Preference.values) {
         await tap(find.text(m.label));
-        expect(t.widget<RouteCard>(find.byKey(ValueKey(m))).selected, true);
+        expect(t.widget<ChoiceChip>(find.byKey(ValueKey(m))).selected, true);
       }
       await tap(find.byTooltip('Fuel settings'));
       await t.enterText(find.byType(TextFormField).at(1), '0');
       await t.enterText(find.byType(TextFormField).last, '340');
       await tap(find.text('Save settings'));
-      expect(find.text('LKR 340'), findsNWidgets(2));
-      expect(
-        find.textContaining('Same road · SHORTEST + FUEL SAVER'),
-        findsOneWidget,
-      );
+      await tap(find.text('FUEL SAVER'));
+      expect(find.text('LKR 340'), findsOneWidget);
+      expect(find.text('Shortest'), findsOneWidget);
       expect(calls, 1);
     },
   );

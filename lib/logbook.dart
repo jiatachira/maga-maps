@@ -5,7 +5,6 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:http/http.dart' as http;
 
 import 'trip_record.dart';
 import 'street_tiles.dart';
@@ -16,6 +15,7 @@ class TripLog {
   final Json data;
   DateTime get date => DateTime.parse(data['time']);
   Place get end => Place.fromJson(data['end']);
+  bool get walking => data['walk'] == true;
   bool get bike => data['bike'];
   List<LatLng> get points => [for (final xy in data['path']) coordinate(xy)];
   List<Place> get stops => [for (final s in data['stops']) Place.fromJson(s)];
@@ -26,15 +26,19 @@ class TripLog {
     List<Place> stops,
     bool bike,
     String profile,
-    Vehicle v,
-  ) {
-    final fuel =
-        t.metres / 1000 / v.kmpl + t.stopped.inMilliseconds / 3600000 * v.idle;
+    Vehicle v, {
+    bool walking = false,
+  }) {
+    final fuel = walking
+        ? 0.0
+        : t.metres / 1000 / v.kmpl +
+              t.stopped.inMilliseconds / 3600000 * v.idle;
     return TripLog({
       'time': finish.toIso8601String(),
       'end': end.toJson(),
       'stops': stops.map((s) => s.toJson()).toList(),
       'bike': bike,
+      'walk': walking,
       'profile': profile,
       'km': t.metres / 1000,
       'seconds': t.elapsed(finish).inSeconds,
@@ -208,7 +212,13 @@ class _HistoryPageState extends State<HistoryPage> {
         .where(
           (t) =>
               !t.date.isBefore(start) &&
-              (vehicle == 'All' || t.bike == (vehicle == 'Bike')),
+              (vehicle == 'All' ||
+                  vehicle ==
+                      (t.walking
+                          ? 'Walk'
+                          : t.bike
+                          ? 'Bike'
+                          : 'Car')),
         )
         .toList();
     double sum(String key) =>
@@ -232,8 +242,9 @@ class _HistoryPageState extends State<HistoryPage> {
               ],
             ),
             SegmentedButton<String>(
+              showSelectedIcon: false,
               segments: [
-                for (final s in ['All', 'Car', 'Bike'])
+                for (final s in ['All', 'Car', 'Bike', 'Walk'])
                   ButtonSegment(value: s, label: Text(s)),
               ],
               selected: {vehicle},
@@ -252,8 +263,12 @@ class _HistoryPageState extends State<HistoryPage> {
                       style: Theme.of(context).textTheme.headlineSmall,
                     ),
                     Text(
-                      'Total  ${time("seconds")}\nDriving  ${time("moving")}     Stopped  ${time("idle")}\nEstimated  ${sum("fuel").toStringAsFixed(2)} L  ·  LKR ${sum("cost").round()}',
+                      'Total  ${time("seconds")}\nMoving  ${time("moving")}     Stopped  ${time("idle")}',
                     ),
+                    if (list.any((t) => !t.walking))
+                      Text(
+                        'Estimated  ${sum("fuel").toStringAsFixed(2)} L  ·  LKR ${sum("cost").round()}',
+                      ),
                   ],
                 ),
               ),
@@ -263,7 +278,11 @@ class _HistoryPageState extends State<HistoryPage> {
               ExpansionTile(
                 key: ObjectKey(t),
                 leading: Icon(
-                  t.bike ? Icons.two_wheeler : Icons.directions_car,
+                  t.walking
+                      ? Icons.directions_walk
+                      : t.bike
+                      ? Icons.two_wheeler
+                      : Icons.directions_car,
                 ),
                 title: Text(t.end.name),
                 subtitle: Text(
@@ -272,8 +291,12 @@ class _HistoryPageState extends State<HistoryPage> {
                 children: [
                   TraceMap(t.points),
                   Text(
-                    'Moving  ${tripTime(Duration(seconds: t.data["moving"]))}   Stopped  ${tripTime(Duration(seconds: t.data["idle"]))}\nEstimate  ${t.data["fuel"].toStringAsFixed(2)} L  ·  LKR ${t.data["cost"].round()}',
+                    'Moving  ${tripTime(Duration(seconds: t.data["moving"]))}   Stopped  ${tripTime(Duration(seconds: t.data["idle"]))}',
                   ),
+                  if (!t.walking)
+                    Text(
+                      'Estimate  ${t.data["fuel"].toStringAsFixed(2)} L  ·  LKR ${t.data["cost"].round()}',
+                    ),
                   Wrap(
                     children: [
                       TextButton.icon(
@@ -312,12 +335,15 @@ class _ParkingState extends State<ParkingPage> {
   late final old = widget.point == null ? widget.book.parking : null;
   late final slot = TextEditingController(text: old?['slot']);
   late String? photo = old?['photo'];
-  List<LatLng>? path;
+  late final note = TextEditingController(text: old?['note']);
+  late final floor = TextEditingController(text: old?['floor']);
   String? status;
   bool busy = false;
   @override
   void dispose() {
     slot.dispose();
+    note.dispose();
+    floor.dispose();
     super.dispose();
   }
 
@@ -354,12 +380,28 @@ class _ParkingState extends State<ParkingPage> {
             if (point != null) ...[
               if (old != null)
                 Text('Parked · ${stamp(DateTime.parse(old!["time"]))}'),
-              TraceMap(path ?? [point], parking: true),
+              TraceMap([point], parking: true),
+              TextField(
+                controller: floor,
+                decoration: const InputDecoration(
+                  labelText: 'Floor',
+                  hintText: 'B2',
+                ),
+              ),
+
               const SizedBox(height: 12),
               TextField(
                 controller: slot,
                 decoration: const InputDecoration(
-                  labelText: 'Floor, slot or landmark',
+                  labelText: 'Slot or landmark',
+                ),
+              ),
+              TextField(
+                controller: note,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Note',
+                  hintText: 'Next to the lift',
                 ),
               ),
               if (photo != null)
@@ -399,7 +441,10 @@ class _ParkingState extends State<ParkingPage> {
                     ? null
                     : () => task(() async {
                         await widget.book.park({
+                          ...?old,
                           'xy': [point.longitude, point.latitude],
+                          'floor': floor.text.trim(),
+                          'note': note.text.trim(),
                           'slot': slot.text,
                           'photo': photo,
                           'time':
@@ -418,23 +463,8 @@ class _ParkingState extends State<ParkingPage> {
               if (old != null) ...[
                 OutlinedButton.icon(
                   icon: const Icon(Icons.directions_walk),
-                  label: const Text('Find my vehicle'),
-                  onPressed: () => task(() async {
-                    final here = await widget.locate();
-                    if (here == null) {
-                      status = 'A fresh GPS position is needed.';
-                      return;
-                    }
-                    if (metresBetween(here, point) < 12) {
-                      status = 'You are near the parked location.';
-                      return;
-                    }
-                    final walk = await walkingRoute(here, point);
-                    path = walk.path;
-                    status =
-                        'Walk ${distanceLabel(walk.metres)} · ${durationLabel(walk.seconds)}';
-                    walkSteps = walk.steps;
-                  }),
+                  label: const Text('Walk to vehicle'),
+                  onPressed: busy ? null : () => Navigator.pop(context, true),
                 ),
                 TextButton(
                   onPressed: () => task(() async {
@@ -443,11 +473,6 @@ class _ParkingState extends State<ParkingPage> {
                   }),
                   child: const Text('Clear parked location'),
                 ),
-                for (final s in walkSteps)
-                  ListTile(
-                    title: Text(s.instruction),
-                    subtitle: Text(distanceLabel(s.metres)),
-                  ),
               ],
             ] else
               const Text('No parking pin saved yet.'),
@@ -460,13 +485,17 @@ class _ParkingState extends State<ParkingPage> {
                     status = 'Check precise location access.';
                     return;
                   }
-                  await Navigator.pushReplacement(
+                  final previous = widget.book.parking;
+                  await Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) =>
                           ParkingPage(widget.book, widget.locate, point: pos),
                     ),
                   );
+                  if (context.mounted && widget.book.parking != previous) {
+                    Navigator.pop(context);
+                  }
                 }),
                 child: const Text('Park here using GPS'),
               ),
@@ -474,16 +503,5 @@ class _ParkingState extends State<ParkingPage> {
         ),
       ),
     );
-  }
-
-  List<LegStep> walkSteps = [];
-}
-
-Future<Drive> walkingRoute(LatLng here, LatLng parked) async {
-  final client = http.Client();
-  try {
-    return await TripApi(client).walk(here, parked);
-  } finally {
-    client.close();
   }
 }

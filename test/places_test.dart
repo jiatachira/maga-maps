@@ -130,6 +130,8 @@ void main() {
         await t.pumpAndSettle();
       }
 
+      await t.ensureVisible(find.text('Fuel').first);
+      await t.pumpAndSettle();
       await tap(find.text('Fuel'));
       expect(find.text('Station A'), findsOneWidget);
       await tap(find.text('Map'));

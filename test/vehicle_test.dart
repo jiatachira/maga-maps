@@ -132,6 +132,15 @@ void main() {
           MockClient((request) async {
             expect(request.url.host, TripApi.directionsHost);
             final query = jsonDecode(request.url.queryParameters['json']!);
+            if (mode == TravelMode.walk) {
+              expect(query['costing'], 'pedestrian');
+              expect(query.containsKey('costing_options'), false);
+              final walk = directions(type: 'foot');
+              for (final m in walk['trip']['legs'][0]['maneuvers']) {
+                m['travel_mode'] = 'pedestrian';
+              }
+              return ok(walk);
+            }
             final opts = query['costing_options'][bike ? 'motorcycle' : 'auto'];
             expect(opts['service_penalty'], 120);
             expect(opts['use_living_streets'], 0);
@@ -297,14 +306,14 @@ void main() {
       await t.pump();
       expect(calls.single.host, TripApi.routeHost);
       await tap('Bike');
-      expect(find.textContaining('18.59 km'), findsNWidgets(4));
+      expect(find.textContaining('18.6 km'), findsOneWidget);
       lateCar.complete(http.Response('', 503));
       await t.pumpAndSettle();
-      expect(
-        find.textContaining('Same road · FASTEST + SHORTEST + FUEL SAVER'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('18.59 km'), findsNWidgets(4));
+      expect(find.text('Fuel saver'), findsOneWidget);
+      expect(find.textContaining('18.6 km'), findsOneWidget);
+      await t.tap(find.byTooltip('Route details'));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.byTooltip('Fuel settings'));
       await t.tap(find.byTooltip('Fuel settings'));
       await t.pumpAndSettle();
       await t.enterText(find.byType(TextFormField).first, '39');
@@ -312,13 +321,17 @@ void main() {
       await t.pumpWidget(const SizedBox.shrink());
       await t.pumpWidget(const Maga(tiles: false));
       await t.pumpAndSettle();
-      await t.tap(find.byTooltip('Fuel settings'));
+      await t.tap(find.byTooltip('Me'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Fuel settings'));
       await t.pumpAndSettle();
       expect(find.text('Bike fuel'), findsOneWidget);
       expect(find.text('39.0'), findsOneWidget);
       await tap('Save settings');
       await tap('Car');
-      await t.tap(find.byTooltip('Fuel settings'));
+      await t.tap(find.byTooltip('Me'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Fuel settings'));
       await t.pumpAndSettle();
       expect(find.text('10.0'), findsOneWidget);
     },

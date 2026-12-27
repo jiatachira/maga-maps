@@ -126,9 +126,9 @@ class VoiceCues {
       _next = progress.next;
       _stage = 0;
     }
-    final stage = progress.toTurn <= 55
+    final stage = progress.toTurn <= (progress.walking ? 15 : 55)
         ? 3
-        : progress.toTurn <= 300
+        : progress.toTurn <= (progress.walking ? 70 : 300)
         ? 2
         : 1;
     if (stage <= _stage) return null;

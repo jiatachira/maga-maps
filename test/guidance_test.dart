@@ -11,7 +11,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:maga/main.dart';
 import 'package:maga/trip_widgets.dart';
-import 'package:maga/comparison.dart';
+
 import 'package:maga/trips.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
@@ -106,7 +106,8 @@ void main() {
       await t.pumpAndSettle();
     }
 
-    await tap(find.byTooltip('Navigation settings'));
+    await tap(find.byTooltip('Me'));
+    await tap(find.text('Navigation settings'));
     expect(
       t.widget<SwitchListTile>(find.byType(SwitchListTile).first).value,
       false,
@@ -117,6 +118,7 @@ void main() {
     await tap(find.text('Fort Railway Station'));
     await tap(find.text('Choose another start'));
     await tap(find.text('Galle Face Green'));
+    await tap(find.byTooltip('Route details'));
     await tap(find.text('FUEL SAVER'));
     expect(stream.hasListener, true);
     expect(
@@ -216,12 +218,13 @@ void main() {
     expect(find.text('Stopped time'), findsOneWidget);
     expect(find.text('Moving time'), findsOneWidget);
     expect(find.text('Total time'), findsOneWidget);
-    await tap(find.text('Done'));
+    expect(find.text('Save your parking location?'), findsOneWidget);
+    await tap(find.text('Not now'));
     expect(stream.hasListener, false);
     expect(calls.lastWhere((c) => c.method == 'awake').arguments, false);
-    expect(find.byType(RouteCard), findsNWidgets(4));
+    expect(find.byType(ChoiceChip), findsNWidgets(4));
     expect(
-      t.widget<RouteCard>(find.byKey(const ValueKey(Preference.eco))).selected,
+      t.widget<ChoiceChip>(find.byKey(const ValueKey(Preference.eco))).selected,
       true,
     );
   });

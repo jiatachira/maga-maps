@@ -173,7 +173,7 @@ void main() {
       await t.pumpAndSettle();
     }
 
-    await tap(find.byTooltip('Trip tools'));
+    await tap(find.byTooltip('Me'));
     await tap(find.text('My vehicles'));
     await tap(find.text('Add vehicle'));
     await t.enterText(find.byType(TextFormField).first, 'Wagon R');
@@ -183,13 +183,13 @@ void main() {
     await t.pumpWidget(const SizedBox.shrink());
     await t.pumpWidget(const Maga(tiles: false));
     await t.pumpAndSettle();
+    await tap(find.byTooltip('Me'));
     expect(find.textContaining('Wagon R'), findsOneWidget);
-    await tap(find.byTooltip('Trip tools'));
     await tap(find.text('Trip history'));
     expect(find.textContaining('0 trips'), findsOneWidget);
     await t.pageBack();
     await t.pumpAndSettle();
-    await tap(find.byTooltip('Trip tools'));
+    await tap(find.byTooltip('Me'));
     await tap(find.text('Find my vehicle'));
     expect(find.text('Park here using GPS'), findsOneWidget);
   });

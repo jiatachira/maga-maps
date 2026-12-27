@@ -11,6 +11,7 @@ class TripRecord {
   final DateTime start;
   final trace = <LatLng>[];
   LatLng? lastPoint;
+  Position? lastPosition;
   DateTime? _last;
   double? _speed;
   double metres = 0;
@@ -26,6 +27,7 @@ class TripRecord {
     final time = p.timestamp.isBefore(start) ? start : p.timestamp;
     final dt = _last == null ? null : time.difference(_last!);
     if (dt != null && dt <= Duration.zero) return;
+    lastPosition = p;
     lastPoint = pointOf(p);
     if (trace.isEmpty || const Distance()(trace.last, lastPoint!) >= 15) {
       trace.add(lastPoint!);

@@ -177,13 +177,17 @@ class _CityState extends State<CityMap> {
   Widget build(BuildContext context) => Stack(
     fit: StackFit.expand,
     children: [
-      ml.MapLibreMap(
-        initialCameraPosition: camera,
-        compassEnabled: false,
-        styleString:
-            'https://tiles.openfreemap.org/styles/${widget.dark ? "dark" : "liberty"}',
-        onMapCreated: (c) => controller = c,
-        onStyleLoadedCallback: loaded,
+      AnimatedOpacity(
+        opacity: ready ? 1 : 0.01,
+        duration: const Duration(milliseconds: 340),
+        child: ml.MapLibreMap(
+          initialCameraPosition: camera,
+          compassEnabled: false,
+          styleString:
+              'https://tiles.openfreemap.org/styles/${widget.dark ? "dark" : "liberty"}',
+          onMapCreated: (c) => controller = c,
+          onStyleLoadedCallback: loaded,
+        ),
       ),
       if (!ready)
         const IgnorePointer(child: Center(child: CircularProgressIndicator())),

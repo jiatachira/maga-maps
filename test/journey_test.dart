@@ -120,9 +120,12 @@ void main() {
       'Fort Railway Station',
       'Choose another start',
       'Galle Face Green',
-      'Add stop',
-      'Independence Square',
     ]) {
+      await tap(name);
+    }
+    await t.tap(find.byTooltip('Route details'));
+    await t.pumpAndSettle();
+    for (final name in ['Add stop', 'Independence Square']) {
       await tap(name);
     }
     expect(requests.last.length, 3);

@@ -8,9 +8,18 @@ class TripSummary extends StatelessWidget {
     this.finished,
     this.destination, {
     this.park,
+    this.parkingHint,
+    this.replace = false,
+    this.fuel,
+    this.cost,
+    this.savings,
+    this.animate = true,
     super.key,
   });
   final VoidCallback? park;
+  final String? parkingHint;
+  final bool replace, animate;
+  final double? fuel, cost, savings;
   final TripRecord trip;
   final DateTime finished;
   final String destination;
@@ -26,6 +35,19 @@ class TripSummary extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (animate)
+              TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: 1),
+                duration: const Duration(milliseconds: 540),
+                curve: Curves.easeOutBack,
+                builder: (_, v, child) =>
+                    Transform.scale(scale: v, child: child),
+                child: const Icon(
+                  Icons.check_circle_rounded,
+                  size: 46,
+                  color: Color(0xff099771),
+                ),
+              ),
             Text(
               'Trip summary',
               style: Theme.of(context).textTheme.headlineSmall,
@@ -56,6 +78,32 @@ class TripSummary extends StatelessWidget {
                 ],
               ),
             ),
+            if (cost != null && fuel != null)
+              Text(
+                'Estimated ${fuel!.toStringAsFixed(2)} L  ·  LKR ${cost!.round()}',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            if ((savings ?? 0) >= 1)
+              Text('Planned saving vs fastest · LKR ${savings!.round()}'),
+            if (park != null) ...[
+              const SizedBox(height: 14),
+              Text(
+                'Save your parking location?',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              if (parkingHint != null) Text(parkingHint!),
+              FilledButton.icon(
+                onPressed: park,
+                icon: const Icon(Icons.local_parking),
+                label: Text(
+                  replace ? "Replace saved location" : "Save location",
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Not now'),
+              ),
+            ],
             for (final item in [
               (Icons.schedule, 'Total time', elapsed),
               (Icons.route_outlined, 'Moving time', trip.moving),
@@ -79,16 +127,11 @@ class TripSummary extends StatelessWidget {
               'Distance and stops are estimated from GPS while navigation is open.',
             ),
             const SizedBox(height: 16),
-            if (park != null)
-              OutlinedButton.icon(
-                onPressed: park,
-                icon: const Icon(Icons.local_parking),
-                label: const Text("Remember parking"),
+            if (park == null)
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Done'),
               ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Done'),
-            ),
           ],
         ),
       ),

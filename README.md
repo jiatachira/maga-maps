@@ -1,14 +1,26 @@
 # Maga Maps for Android
 
-A Flutter driving route planner for Android. On launch the app requests foreground location, centres on a recent precise GPS fix and keeps search available. If GPS is unavailable, the map opens in Colombo and you can choose a starting point manually. Dragging the map stops automatic centring.
+A Flutter walking and driving route planner for Android. On launch the app requests foreground location, centres on a recent precise GPS fix and keeps search available. If GPS is unavailable, the map opens in Colombo and you can choose a starting point manually. Dragging the map stops automatic centring.
 
 For GPS, turn on Android Location and give Maga Maps precise location access while using the app. If the initial lookup failed, return to the map after changing settings or tap **My location**. The app tries an alternate Android provider when a reading is stale, inaccurate or unavailable. It also attempts to reconnect after a tracking error. Navigation still requires a fresh fix within 25 metres.
 
-Choose a destination to plan from your recent location. Tap the start field to change it. Smart Route is selected by default for a new trip. The four cards share a two-column layout. Each distinct winning road appears once, with the selected route in front and other routes at 35% opacity. When multiple cards use the same road, the shared labels appear below the cards.
+Choose Car, Bike or Walk. Search with **Directions** or the microphone. Android handles speech recognition and may process audio online. Tap Home or Work to save a shortcut and hold to change it. Recent destinations are stored locally when trip history is enabled. Clear them separately from **Me**. The profile icon opens **Me** with vehicle settings, current month estimates, parking, trip history and app updates.
 
 ## Choosing a road
 
-The road selector shows the actual routes above the four recommendation cards. Tap a road card or a line on the map to select it for Steps, Preview and Start. Smart Route is the initial selection. The selector keeps all category winners and fills up to three slots with distinct alternatives when available. A route name highlights a prominent road, not a required stop.
+The OpenStreetMap build starts with Smart Route for vehicles or Fastest for walking. Tap a road or time bubble or swipe sideways on the summary. The selected route appears in blue. Badges identify the categories it wins and estimates compare it to your previous selection. All category winners are kept and distinct alternatives are added when available. Time bubbles can be hidden when space is limited. Swipe down to collapse the summary. Swipe up or tap the arrow for all roads, route preferences, stops, preview and directions. Share route opens the Android share sheet with endpoint and stop coordinates, a road name and estimates. Other apps may recalculate a different path.
+
+When two routes share an approach and then clearly diverge, Route splits shows the distance to the fork and the estimated time and fuel cost differences for the full routes. Tap a branch while planning to select it. During guidance, a check mark identifies the selected route. The reminder never switches routes automatically. Toggle it in Me → Smart Drive Assist → Route splits. Ambiguous forks may be omitted.
+
+## Smart Drive Assist in 2.0
+
+Open **Me → Smart Drive Assist** to customize reminders. During foreground OpenStreetMap guidance, use the bottom handle for along-route search or Eco View. Eco View switches to 2D, simplifies markers and reduces animations. The controls and guidance features here describe the default keyless Android build.
+
+- The headlight reminder uses sustained low ambient light for 18 seconds on a car or motorcycle trip. A local solar estimate is used when there is no light sensor. A covered sensor can trigger false reminders. The phone cannot tell whether the lights are already on.
+- Break reminders count observed driving time and reset after a ten-minute stop. Fuel range uses the active vehicle profile and remaining fuel estimate. Update it after filling up.
+- Battery and thermal prompts depend on the device. Android thermal readings require API 29 or later. Battery prompts are suppressed when charging.
+- GPS recovery, route changes, bends and mapped lights use foreground fixes and route data. Alerts can be delayed or skipped near turns. Bend geometry and mapped signals can be inaccurate and do not indicate safe speeds or signal state.
+- Rain awareness is off by default. When enabled, the app sends one approximate point on the route ahead, rounded to two decimals, to [Open-Meteo](https://open-meteo.com/en/docs) up to once per 15 minutes per session. The current rain or shower estimate at that point may differ from conditions at arrival. Check [free non-commercial terms](https://open-meteo.com/en/terms) before distribution. Sensors and weather checks stop when guidance is paused. The Android build does not need API keys for these features.
 
 For ordinary car journeys of at least 4 km straight-line distance with no intermediate stops, a sparse OSRM result can trigger one supplementary request to Valhalla. This sends the same start and destination coordinates to the second service. A failed supplementary request leaves the original routes available. Bike routing retains its highway and toll checks. To require a specific town on the way, use **Add stop**.
 
@@ -16,9 +28,9 @@ The default OpenStreetMap tiles use a local day/night colour treatment on both m
 
 ## Install and update
 
-[Download the latest Android APK](https://github.com/jiatachira/maga-maps/releases/latest) from the release assets. Install version 0.6.0 or later once by hand. This testing build uses OpenStreetMap without Google API keys or live traffic. Compare Fastest, Shortest, Fuel Saver and Smart Route, select a card and tap Start for foreground navigation. Two or more cards may show the same road.
+[Download the latest Android APK](https://github.com/jiatachira/maga-maps/releases/latest) from the release assets. Install version 0.6.0 or later once by hand. This testing build uses OpenStreetMap without Google API keys or live traffic. Compare Fastest, Shortest, Fuel Saver and Smart Route, select a road and tap Start for foreground navigation. Two or more cards may show the same road.
 
-Open **Navigation settings → App updates → Check for updates** while parked. The app also checks GitHub on launch and caches successful results for 24 hours. A badge on the settings icon signals an update. The check sends no routes, search terms or location to GitHub.
+Open **Me → App updates → Check for updates** while parked. The app also checks GitHub on launch and caches successful results for 24 hours. A badge on the profile icon signals an update. The check sends no routes, search terms or location to GitHub.
 
 Tap **Download and install** to fetch the APK. If Android asks, allow installs from Maga Maps, return to the app and tap **Install update**. Android asks you to confirm installation. Only enable this permission for apps you trust. You can disable it again after installation.
 
@@ -35,7 +47,7 @@ Configure two separate Android-restricted keys to use the Google Maps SDK on the
 1. Enable Maps SDK for Android, Navigation SDK and Routes API in a Google Cloud project with billing. Review usage and set quotas. Navigation destinations and Routes API calculations are billed separately.
 2. Allow the Maps key to call Maps SDK for Android and Navigation SDK. Allow the Routes key to call only Routes API. Restrict both to Android package `lk.maga.maga` and the SHA-1 of the signing certificate. Run `cd android && ./gradlew :app:signingReport` to find the fingerprint.
 3. Set `MAPS_API_KEY` and `ROUTES_API_KEY` as environment variables or add one property per line to the existing, ignored `android/local.properties`. Keep the existing SDK paths. Never commit credentials. Rebuild the APK when changing keys.
-4. Check the Google logo, both map screens, long-press pins, four route cards, warnings and GPS on a Google Play Services device. A configured Maps key with a missing Routes key shows a setup error. Failed Google requests never switch to another routing provider.
+4. Check the Google logo, both map screens, long-press pins, route preferences, warnings and GPS on a Google Play Services device. A configured Maps key with a missing Routes key shows a setup error. Failed Google requests never switch to another routing provider.
 
 Keys shipped in a mobile app can be extracted. The Routes client sends the package and actual signing certificate digest in the Android restriction headers. Before distributing the app, verify that incorrectly signed requests are rejected. Follow [Google's security guidance](https://developers.google.com/maps/api-security-best-practices) and use a protected backend for the web service if required. Do not distribute a build with an unrestricted key.
 
@@ -53,7 +65,7 @@ The SDK does not bill for starting guidance or its own reroutes for a destinatio
 
 ### Foreground navigation
 
-- Choose a card, then tap **Start**. Settings next to the fuel icon control **Auto-start** and **Voice guidance**. Auto-start defaults off. Enabling it requires location permission and, on a configured Google build, acceptance of the SDK terms. The highlighted route is the active selection. Ending a trip disarms auto-start until another selection or a new trip.
+- Choose a road, then tap **Start**. Navigation settings under Me control **Auto-start** and **Voice guidance**. Auto-start defaults off. Enabling it requires location permission and, on a configured Google build, acceptance of the SDK terms. The highlighted route is the active selection. Ending a trip disarms auto-start until another selection or a new trip.
 - Auto-start uses timestamped foreground GPS fixes. The speed must stay strictly above 10 km/h for five seconds. Inaccurate, stale, implausibly distant or poorly timed readings cannot count as a continuous run. The displacement check rejects high speed readings while stationary. An initial location away from the selected path requires a new plan.
 - A configured build uses [google_navigation_flutter](https://pub.dev/packages/google_navigation_flutter) for map-matched heading, camera, manoeuvre display, native speech, ETA and rerouting. Each winning Drive retains its own [route token](https://developers.google.com/maps/documentation/routes/route_token). No token is stored in preferences. The selected token goes to setDestinationsWithToken. Without a token, the SDK gets the destination and matching vehicle profile. A rejected token never triggers a silent default route. Before guidance, ordered samples of the SDK path must match the planned road from the current position, within about 35 m. This check is approximate on parallel roads. Google may change the road later for traffic or deviation. Recalculate an expired or unmatched route before starting.
 - Without Google credentials, existing OSRM or Valhalla directions provide the route and Android TextToSpeech provides English guidance. The test build snaps the marker to the nearest route segment, rotates it by course and falls back to the segment bearing. A gap over 65 m persisting for three seconds requests new candidates for the same vehicle and reselects the same category. Retry attempts are spaced at least 15 seconds apart. Check local signs and use an installed English voice.
@@ -68,7 +80,7 @@ The app sends one two-point `TRAFFIC_AWARE` request with [alternatives](https://
 - **SHORTEST** in green minimizes distance across the returned candidates. This may involve small or unpaved roads.
 - **FUEL SAVER** in orange minimizes unrounded estimated litres. The app calculates this locally.
 
-Only winning paths appear. Identical geometry, including repeated vertices and extra points on a straight edge, is drawn once. The shared road label lists its categories. The selected card sets its colour, thickness and drawing order. Changing fuel settings ranks the same candidates again without a network request.
+The default build draws each distinct route once. Category badges and the details panel allow choosing a preferred ranking even where several categories share a route.
 
 Select **Car** or **Bike** to change between DRIVE and TWO_WHEELER. The vehicle choice and each vehicle's mileage and idle rate are saved separately. For older saves the city mileage becomes the initial km/L. Both vehicles use the same price per litre.
 
@@ -91,11 +103,11 @@ With no Maps key the test build identifies itself on the planner and uses the ex
 
 ## Try a trip
 
-1. Choose a vehicle and tap the green fuel pump. Set km/L, idle litres per hour and LKR per litre. The example defaults are 10 km/L and 0.8 L/h for Car, 35 km/L and 0.2 L/h for Bike, and LKR 300/L.
+1. Choose a vehicle and open **Me → Fuel settings**. Set km/L, idle litres per hour and LKR per litre. The example defaults are 10 km/L and 0.8 L/h for Car, 35 km/L and 0.2 L/h for Bike, and LKR 300/L.
 2. Search for your destination and submit the query. You can also hold the map to drop a pin, or use the pin button to position the map under a fixed marker.
 3. Select a start or use your current location. Try Fort Railway Station and Galle Face Green without granting GPS access.
-4. Tap a card to select a route. Scroll the panel to Steps for directions if the router provided turn information.
-5. Start from a point on the chosen road. Keep the app open. Check voice, remaining distance, ETA and the turn banner. Tap End to return to the four options.
+4. Tap a road to select it. Expand the panel and choose Steps for directions if the router provided turn information.
+5. Start from a point on the chosen road. Keep the app open. Check voice, remaining distance, ETA and the turn banner. Tap End to return to route selection.
 
 This prototype has no background navigation, offline routing or independent verification of road restrictions. Check the route before driving. GPS matching uses the closest segment and can be wrong near parallel roads and intersections. Map pins can be some distance from the nearest routable road.
 
@@ -157,10 +169,10 @@ Google-configured builds instead use the Maps traffic layer where available. Tap
 
 ## Driving options in 0.8.0
 
-- **Smart Route** is the purple fourth card. It selects the lowest score among actual candidates. Each minute adds 30 points, each kilometre adds 25, each estimated litre adds 250, each turn adds 10 and each nearby mapped signal group adds 25. These are comparison weights only. They do not change the displayed travel time or fuel. Signal coverage is incomplete.
+- **Smart Route** is the default vehicle recommendation. It selects the lowest score among actual candidates. Each minute adds 30 points, each kilometre adds 25, each estimated litre adds 250, each turn adds 10 and each nearby mapped signal group adds 25. These are comparison weights only. They do not change the displayed travel time or fuel. Signal coverage is incomplete.
 - **Navigation settings → Avoid narrow roads** is off by default on the OpenStreetMap build. Enabling it recalculates through [Valhalla](https://valhalla.github.io/valhalla/api/route/api-reference/) with extra cost for service roads, low preference for living streets and tracks, and 2.2 metres of requested width clearance for cars. Bike expressway and toll checks stay active. Missing road data means a wide route cannot be guaranteed. Google builds omit this option.
 - **Digital speedometer** displays km/h during foreground navigation. In OpenStreetMap mode, it clears unreliable readings and readings older than five seconds. Google guidance uses its built-in speedometer where supported.
-- **Theme** in Navigation settings offers Light, Dark, System default and Auto. Auto switches to dark mode from 18:00 through 05:59 local time. Google guidance uses the SDK's automatic night mode.
+- **Theme** in Navigation settings offers Light, Dark, System default and Auto. Auto estimates daylight when coordinates are available, with an ambient light override during guidance. It falls back to local time without coordinates. Google guidance uses the SDK's automatic night mode.
 - **Turn markers** show the next manoeuvre at the junction during OpenStreetMap guidance and preview. Roundabouts use the driving side for entry and preserve the supplied exit number. An arrow is a manoeuvre cue, not a lane assignment.
 - **Trip progress** compares distance along the selected route with the planned distance from the navigation start. Replanning includes distance recorded before the new route.
 - **Trip summary** opens after End or arrival during live OpenStreetMap guidance. Distance is estimated from GPS speeds, with readings below 0.55 m/s treated as stopped. Missing or unreliable readings, gaps over five seconds and time away from the app are excluded from the moving and stopped totals. Save trip history is on by default. Turn it off in Settings to stop recording future trips.
@@ -169,19 +181,27 @@ Google-configured builds instead use the Maps traffic layer where available. Tap
 
 These controls apply to the OpenStreetMap Android build. Google-configured builds retain their separate SDK guidance screen.
 
-1. Choose a destination and start. The default selection is Smart Route. Scroll below the four route cards and use **Add stop** to search for an intermediate place or drop a pin. Stops are visited in list order. Use the up arrow to move a stop earlier or the cross to remove it. Swapping the endpoints also reverses the stop order.
+1. Choose a destination and start. The default selection is Smart Route. Expand Route details and use **Add stop** to search for an intermediate place or drop a pin. Stops are visited in list order. Use the up arrow to move a stop earlier or the cross to remove it. Swapping the endpoints also reverses the stop order.
 2. Check the numbered pins and selected road. Changing stops recalculates the trip using the current vehicle and road preferences. OSRM or Valhalla receives all requested coordinates. Alternatives may be limited for multi-stop trips. Motorcycle restrictions are checked on each leg. The ETA excludes time spent parked.
 3. Tap **Preview** to simulate the selected road without live GPS tracking, speech or rerouting. Pause, drag the slider, play again or tap **Exit** to return to the comparison. Playback is accelerated and pauses in the background. Loading routes and uncached map tiles still needs internet access.
 4. Tap **Start** for live guidance. The vehicle follows the road between GPS updates. The map faces the travel direction, zooms out at speed and zooms in near a turn. The compass switches between heading up and north up. Drag or pinch to inspect the map. Following resumes after ten seconds without gestures or when you tap **Re-center**.
 5. The grey line shows the completed part of the current route. On a reroute the line starts again at the new origin and only outstanding stops are requested. Keep it open for live GPS guidance.
 
-## Trip tools in 1.3.0
+## Walking and parking in 1.4.0
 
-Use the grid button beside the vehicle controls in the OpenStreetMap build.
+Choose **Walk** next to Car and Bike on the OpenStreetMap build. Choose any destination, compare Fastest and Shortest, then tap Start. Valhalla receives the start, stops and destination for pedestrian routing. There is no driving fallback. Alternatives depend on available paths. Walking uses manual start, foreground GPS, voice cues, route recalculation and separate trip history without fuel estimates. Check local crossings, access and signs.
+
+After a live car or motorcycle trip, choose **Save location** in the summary or **Not now**. Saving stores one parking point locally. Check the GPS accuracy and add an optional floor, slot, note or gallery photo. Replacing a saved location also replaces its details. The floating parking card appears on the home map at launch and when returning to the planner after backgrounding. **Walk to vehicle** requests a pedestrian route to the saved point. The direct distance and compass point toward the vehicle, regardless of obstacles. The arrow requires a usable rotation sensor. GPS and compass readings may be unreliable indoors. Use **Keep looking** to stay in navigation or **I've found it** to clear parking.
+
+While parking is saved and the app is open, foreground GPS can detect a possible pickup. This uses additional battery. The app looks for a slow fix within 30 m, then over 15 km/h for 15 continuous seconds with displacement. It waits for a stopped reading before asking to clear the location. Nothing is deleted automatically. Clearing parking does not remove separately recorded trip history. Delete those trips in Trip history if needed.
+
+## Trip tools
+
+Use the profile icon beside the travel modes in the OpenStreetMap build.
 
 - **My vehicles** saves named profiles. Fuel use, remaining range and cost are estimates. Correct remaining fuel after refuelling.
 - **Trip history** stores completed session details and sampled GPS tracks locally. Filter trips by date or vehicle, delete entries or plan another trip from your current position. Previews are excluded.
-- **Remember parking** in the trip summary saves a location, optional notes and a copy of a chosen photo locally. **Find my vehicle** requests walking directions from Valhalla using current and parking coordinates. Delete the saved parking entry to remove its stored copy.
+- **Save location** in the trip summary saves a location, optional notes and a copy of a chosen photo locally. **Walk** on the parking card requests walking directions from Valhalla using current and parking coordinates. Delete the saved parking entry to remove its stored copy.
 - Search along your route for stops. Overpass receives route area queries. Checking a detour sends the proposed stop to the routing provider.
 - While navigating, Overpass receives approximate position queries for nearby posted speed data. Speed alerts and lane arrows depend on map coverage. Always follow posted signs. The roundabout diagram requires known approach and exit directions.
 - **3D** requests styles and map tiles for the displayed area from OpenFreeMap. Building detail varies by area. Switch to 2D if the style cannot load. Both views use the same selected route.

@@ -117,6 +117,9 @@ class Finder extends StatefulWidget {
     required this.centre,
     required this.saved,
     required this.origin,
+    this.shortcut,
+    this.recent = const [],
+    this.query,
     this.savedOnly = false,
     this.category,
     this.tiles = true,
@@ -124,6 +127,8 @@ class Finder extends StatefulWidget {
   final TripApi api;
   final LatLng centre;
   final List<Place> saved;
+  final String? query, shortcut;
+  final List<Place> recent;
   final bool origin, savedOnly, tiles;
   final Nearby? category;
   @override
@@ -142,6 +147,12 @@ class _FinderState extends State<Finder> {
   void initState() {
     super.initState();
     if (widget.category != null) search(widget.category);
+    if (widget.query != null) {
+      text.text = widget.query!;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) search();
+      });
+    }
   }
 
   @override
@@ -339,7 +350,9 @@ class _FinderState extends State<Finder> {
               ? 'Saved places'
               : widget.origin
               ? 'Choose start'
-              : 'Where to?',
+              : widget.shortcut == null
+              ? 'Where to?'
+              : 'Set ${widget.shortcut}',
           style: title,
         ),
         actions: [
@@ -442,13 +455,15 @@ class _FinderState extends State<Finder> {
                       category?.icon ?? Icons.place_outlined,
                       matches: true,
                     ),
-                  if (!widget.savedOnly)
+                  if (!widget.savedOnly && widget.shortcut == null)
                     ListTile(
                       leading: const Icon(Icons.pin_drop_outlined),
                       title: const Text('Choose on map'),
                       onTap: () => pick(Pick.pin),
                     ),
                   if (results == null) ...[
+                    if (!widget.savedOnly && widget.recent.isNotEmpty)
+                      group('Recent', widget.recent, Icons.history),
                     if (widget.saved.isNotEmpty)
                       group(
                         'Saved places',

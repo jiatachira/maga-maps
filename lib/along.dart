@@ -46,6 +46,7 @@ class AlongPage extends StatefulWidget {
     this.preference,
     this.vehicle,
     this.remaining, {
+    this.initial,
     super.key,
   });
   final TripApi api;
@@ -58,12 +59,15 @@ class AlongPage extends StatefulWidget {
   final Preference preference;
   final Vehicle vehicle;
   final Progress remaining;
+  final Nearby? initial;
   @override
   State<AlongPage> createState() => _AlongState();
 }
 
 class _AlongState extends State<AlongPage> {
-  Nearby selected = Nearby.fuel;
+  late Nearby selected =
+      widget.initial ??
+      (widget.mode == TravelMode.walk ? Nearby.food : Nearby.fuel);
   List<StopOption> options = [];
   int epoch = 0;
   double offset = 0;

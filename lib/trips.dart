@@ -232,9 +232,9 @@ class Drive {
     return parts;
   }
 
-  Progress matchLeg(LatLng point, int index) {
-    if (legs.length == 1) return locate(point);
-    final p = legs[index].locate(point);
+  Progress matchLeg(LatLng point, int index, {bool walking = false}) {
+    if (legs.length == 1) return locate(point, walking: walking);
+    final p = legs[index].locate(point, walking: walking);
     final rest = legs.skip(index + 1);
     return Progress(
       p.gap,
@@ -244,13 +244,14 @@ class Drive {
       p.next,
       p.snapped,
       p.heading,
+      walking: walking,
     );
   }
 
   double fuel(Vehicle v) => v.litres(metres, seconds, staticSeconds);
 
   // Project onto each step in a local metre grid, including long straight roads.
-  Progress locate(LatLng here) {
+  Progress locate(LatLng here, {bool walking = false}) {
     final scale = 111320 * math.cos(here.latitude * math.pi / 180);
     double best = double.infinity,
         left = metres,
@@ -303,6 +304,7 @@ class Drive {
       steps[next],
       snapped,
       heading,
+      walking: walking,
     );
   }
 }
@@ -315,14 +317,16 @@ class Progress {
     this.toTurn,
     this.next,
     this.snapped,
-    this.heading,
-  );
+    this.heading, {
+    this.walking = false,
+  });
+  final bool walking;
   final LatLng snapped;
   final double heading;
   final double gap, left, seconds, toTurn;
   final LegStep next;
-  bool get offRoute => gap > 65;
-  bool get arrived => gap < 30 && left < 30;
+  bool get offRoute => gap > (walking ? 35 : 65);
+  bool get arrived => walking ? gap < 15 && left < 12 : gap < 30 && left < 30;
 }
 
 enum Preference { quick, short, eco, smart }
@@ -452,18 +456,11 @@ class TripApi {
     return response['elements'] as List;
   }
 
-  Future<Drive> walk(LatLng start, LatLng end) async {
-    final uri = Uri.https(directionsHost, '/route', {
-      'json': jsonEncode({
-        'locations': [
-          for (final p in [start, end]) {'lat': p.latitude, 'lon': p.longitude},
-        ],
-        'costing': 'pedestrian',
-        'units': 'kilometers',
-      }),
-    });
-    return _directions(await _get(uri), TravelMode.car, 1).first;
-  }
+  Future<Drive> walk(LatLng start, LatLng end) async => (await routes(
+    Place('Start', start),
+    Place('Destination', end),
+    mode: TravelMode.walk,
+  )).first;
 
   Future<List<Place>> nearby(Nearby category, LatLng centre) async {
     final coords = _centre(centre);
@@ -576,6 +573,12 @@ class TripApi {
         'Start and destination are the same. Choose a different place.',
       );
     }
+    if (mode == TravelMode.walk) {
+      if (google) {
+        throw const TripError('Walking requires the OpenStreetMap build.');
+      }
+      return _valhalla(places, mode, false);
+    }
     if (google) {
       return _GoogleRoutes(client, googleHeaders!).routes(start, end, mode);
     }
@@ -635,7 +638,11 @@ class TripApi {
         for (final p in places)
           {'lat': p.point.latitude, 'lon': p.point.longitude},
       ],
-      'costing': bike ? 'motorcycle' : 'auto',
+      'costing': mode == TravelMode.walk
+          ? 'pedestrian'
+          : bike
+          ? 'motorcycle'
+          : 'auto',
       if (bike || avoidNarrow || expressPreference != null)
         'costing_options': {
           (bike ? 'motorcycle' : 'auto'): {
