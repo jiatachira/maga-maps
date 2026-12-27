@@ -8,6 +8,16 @@ Choose Car, Bike or Walk. Search with **Directions** or the microphone. Android 
 
 Open **Saved places → Save current location** to name a fresh GPS position. Review its accuracy before saving. This does not change your route or parking spot. Under **Me → Navigation settings**, choose a map theme and guidance preferences, then tap **Save navigation settings**.
 
+## Maga Maps 3.0
+
+- Tap **Discover** or move the map and tap **Search this area**. Browse up to 40 catalogue results within 4 km of the map centre, filter by category and tap a result to open its details.
+- Under **Me → My vehicles**, enter your vehicle efficiency, tank capacity and current fuel. Expand **Route details** for estimated arrival fuel or the shortfall in litres and LKR. **Find fuel** lists stations along the road. Select one to request a detour estimate and compare fuel to the first stop. The estimate excludes a safety reserve and depends on manual tank updates. There is no vehicle sensor connection.
+- **Route details → Road conditions** estimates the percentages of main roads, narrow sections and paved or unpaved surfaces. It also counts sharp direction changes and mapped lights and railway crossings nearby. Unknown includes unmatched or conflicting data. These estimates are not live road inspections.
+- Enable **Me → Navigation settings → Destination suggestions** with trip history enabled to get a suggestion after at least two separate days of similar trips. The app checks the travel mode, weekday or weekend, start time within 90 minutes, starting area and recorded arrival. Estimates are historical averages, processed on the phone. Tap to review routes or dismiss the suggestion.
+- Guidance uses rotating car, motorcycle and walking markers, a colour change near turns, more prominent remaining time and a moving journey indicator.
+
+The Sri Lanka road and crossing files are derived from [Geofabrik](https://download.geofabrik.de/asia/sri-lanka.html), © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Regenerate them with `python tool/prepare_roads.py sri-lanka-latest.osm.pbf` using osmium 4.4.0. These files ship with the APK, separately from the weekly places catalogue. The index matches route vertices rounded to five decimal places and classifies a section only when both endpoint tags agree. Narrow means explicitly tagged or under 4 m. Mapped crossings within 15 m can belong to adjacent roads. Sharp changes use bends of at least 60 degrees with adjacent segments of at least 3 m and 25 m separation.
+
 ## Discover places in 2.1
 
 Zoom to level 14 or closer on the main OpenStreetMap screen while exploring. Tap a coloured pin or the info icon on a result for place details. Distances are straight-line from the map centre. Hours and phone numbers are supplied by contributors when available. Verify them with the venue. Tap Directions to choose the place, then select a route and Start. Place icons are hidden during navigation.

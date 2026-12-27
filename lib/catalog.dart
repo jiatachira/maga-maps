@@ -129,6 +129,7 @@ class PlaceIndex {
   List<Place> around(LatLng p, double radius, {String kind = ''}) {
     final d = radius / 109000;
     final nearby = <_Row>[];
+    final kinds = kind.split('|').toSet();
     for (
       int i = ((p.latitude - d) * 100).floor();
       i <= ((p.latitude + d) * 100).floor();
@@ -145,7 +146,7 @@ class PlaceIndex {
             rows.where(
               (r) =>
                   _dist(r, p) <= d * d &&
-                  (kind.isEmpty || r.raw.split('\t')[2] == kind),
+                  (kind.isEmpty || kinds.contains(r.raw.split('\t')[2])),
             ),
           );
         }

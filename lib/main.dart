@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'assist.dart';
+import 'travel_tools.dart';
+import 'road_report.dart';
 import 'catalog.dart';
 import 'discover.dart';
 import 'design.dart';
@@ -190,6 +192,57 @@ class _PlannerState extends State<Planner>
             .firstOrNull;
   bool speedAlerts = true;
   bool saveHistory = true;
+  bool suggestions = false, skippedSuggestion = false;
+  final searchArea = ValueNotifier(false);
+  Timer? areaTimer;
+
+  Future<void> exploreArea() async {
+    final data = catalog;
+    if (data == null) return;
+    final selected = await showModalBottomSheet<Place>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (ctx) =>
+          AreaExplorer(data, centre, (c, p) => details(c, p, 'Directions')),
+    );
+    if (mounted && selected != null && !navigating) select(selected, false);
+  }
+
+  Widget suggestionCard() {
+    if (!saveHistory ||
+        !suggestions ||
+        skippedSuggestion ||
+        !freshOrigin ||
+        (!hideParking && parked != null)) {
+      return const SizedBox.shrink();
+    }
+    final choice = suggestDestination(book.trips, gps!, clock.now(), travel);
+    if (choice == null) return const SizedBox.shrink();
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.auto_awesome_rounded),
+      title: Text(
+        'Heading to ${choice.end.name}?',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Text(
+        'Usually ${choice.km.toStringAsFixed(1)} km · ${durationLabel(choice.seconds)}${walking ? "" : " · LKR ${choice.cost.round()}"}',
+      ),
+      onTap: () {
+        setState(() => skippedSuggestion = true);
+        select(choice.end, false);
+      },
+      trailing: IconButton(
+        tooltip: 'Dismiss suggestion',
+        onPressed: () => setState(() => skippedSuggestion = true),
+        icon: const Icon(Icons.close),
+      ),
+    );
+  }
+
   bool show3d = false;
   bool addingDetour = false;
   int? limit;
@@ -906,6 +959,19 @@ class _PlannerState extends State<Planner>
     await plan();
   }
 
+  double? get fuelLeft {
+    final tank = profile;
+    if (tank == null) return null;
+    final t = trip;
+    if (!navigating || t == null) return tank.left;
+    return math.max(
+      0,
+      tank.left -
+          t.metres / 1000 / vehicle.kmpl -
+          t.stopped.inSeconds / 3600 * vehicle.idle,
+    );
+  }
+
   Future<void> alongRoad([Nearby? initial]) async {
     if (rerouting || starting || preview || routes.isEmpty) return;
     final selected = drive;
@@ -931,6 +997,8 @@ class _PlannerState extends State<Planner>
           vehicle,
           here,
           initial: initial,
+          catalog: catalog,
+          remainingLitres: fuelLeft,
         ),
       ),
     );
@@ -1043,6 +1111,15 @@ class _PlannerState extends State<Planner>
                 label: Text(k),
                 onPressed: () => shortcut(k),
               ),
+            ),
+          ),
+        if (catalog != null)
+          Padding(
+            padding: const EdgeInsets.only(right: 7, bottom: 5),
+            child: ActionChip(
+              avatar: const Icon(Icons.explore_rounded, size: 18),
+              label: const Text('Discover'),
+              onPressed: exploreArea,
             ),
           ),
         Categories(onTap: (c) => choose(false, category: c)),
@@ -1847,6 +1924,7 @@ class _PlannerState extends State<Planner>
         profiles = [for (final row in j['garage'] ?? []) Profile.read(row)];
         speedAlerts = j['speedAlerts'] != false;
         saveHistory = j['saveHistory'] != false;
+        suggestions = saveHistory && j['suggestions'] == true;
         carMileage = vehicle;
         bikeMileage = Vehicle(
           kmpl: value('bikeKmpl', value('bikeCity', 35)),
@@ -1899,6 +1977,7 @@ class _PlannerState extends State<Planner>
           'profile': profileId,
           'garage': profiles.map((p) => p.toJson()).toList(),
           'saveHistory': saveHistory,
+          'suggestions': suggestions,
           'mute': [for (final a in mutedAids) a.name],
           'shortcuts': {
             for (final e in shortcuts.entries) e.key: e.value.toJson(),
@@ -1932,6 +2011,8 @@ class _PlannerState extends State<Planner>
     playback.dispose();
     nightTimer?.cancel();
     releaseTimer?.cancel();
+    areaTimer?.cancel();
+    searchArea.dispose();
     catalog?.dispose();
     updates.dispose();
     roadHits.dispose();
@@ -2860,7 +2941,7 @@ class _PlannerState extends State<Planner>
   Future<void> navigationSettings() async {
     motion.reset();
     bool auto = autoStart, sound = voice, narrow = avoidNarrow;
-    var alerts = speedAlerts, historyOn = saveHistory;
+    var alerts = speedAlerts, historyOn = saveHistory, suggest = suggestions;
     var themeChoice = appearance;
     final options = await showModalBottomSheet<(bool, bool, bool, Appearance)>(
       context: context,
@@ -3090,6 +3171,15 @@ class _PlannerState extends State<Planner>
                               historyOn,
                               (v) => historyOn = v,
                             ),
+                            if (historyOn)
+                              setting(
+                                'Destination suggestions',
+                                'Suggest frequent trips around the same time from this device’s history.',
+                                Icons.auto_awesome_outlined,
+                                green,
+                                suggest,
+                                (v) => suggest = v,
+                              ),
                             ListTile(
                               leading: symbol(Icons.auto_awesome, green),
                               title: const Text('Smart Drive Assist'),
@@ -3177,6 +3267,7 @@ class _PlannerState extends State<Planner>
       voice = options.$2;
       speedAlerts = alerts;
       saveHistory = historyOn;
+      suggestions = historyOn && suggest;
       appearance = options.$4;
       held = false;
     });
@@ -3321,6 +3412,22 @@ class _PlannerState extends State<Planner>
                                   searchBar(),
                                   const SizedBox(height: 8),
                                   quickPlaces(),
+                                  if (catalog != null && !api.google)
+                                    ValueListenableBuilder<bool>(
+                                      valueListenable: searchArea,
+                                      builder: (_, moved, _) => moved
+                                          ? FilledButton.tonalIcon(
+                                              icon: const Icon(Icons.search),
+                                              onPressed: () {
+                                                searchArea.value = false;
+                                                exploreArea();
+                                              },
+                                              label: const Text(
+                                                'Search this area',
+                                              ),
+                                            )
+                                          : const SizedBox.shrink(),
+                                    ),
                                 ],
                               ),
                       ),
@@ -3424,37 +3531,42 @@ class _PlannerState extends State<Planner>
                       BoxShadow(color: Color(0x23132543), blurRadius: 20),
                     ],
                   ),
-                  child: SafeArea(
-                    top: false,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxHeight:
-                            height *
-                            (routes.isEmpty
-                                ? 0.45
-                                : !navigating && level == 2
-                                ? .58
-                                : height < 640
-                                ? .48
-                                : .44),
-                      ),
-                      child: SingleChildScrollView(
-                        key: ValueKey((
-                          travel,
-                          loading,
-                          routes.length,
-                          error,
-                          picking,
-                          navigating,
-                        )),
-                        padding: const EdgeInsets.fromLTRB(16, 9, 16, 10),
-                        child: picking != null
-                            ? pinPanel()
-                            : navigating
-                            ? (preview ? previewControls() : navigationPanel())
-                            : routes.isNotEmpty
-                            ? compare()
-                            : planning(),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: SafeArea(
+                      top: false,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight:
+                              height *
+                              (routes.isEmpty
+                                  ? 0.45
+                                  : !navigating && level == 2
+                                  ? .58
+                                  : height < 640
+                                  ? .48
+                                  : .44),
+                        ),
+                        child: SingleChildScrollView(
+                          key: ValueKey((
+                            travel,
+                            loading,
+                            routes.length,
+                            error,
+                            picking,
+                            navigating,
+                          )),
+                          padding: const EdgeInsets.fromLTRB(16, 9, 16, 10),
+                          child: picking != null
+                              ? pinPanel()
+                              : navigating
+                              ? (preview
+                                    ? previewControls()
+                                    : navigationPanel())
+                              : routes.isNotEmpty
+                              ? compare()
+                              : planning(),
+                        ),
                       ),
                     ),
                   ),
@@ -3570,6 +3682,18 @@ class _PlannerState extends State<Planner>
         },
         onPositionChanged: (_, gesture) {
           if (gesture) explored = true;
+          if (gesture &&
+              !navigating &&
+              start == null &&
+              end == null &&
+              catalog != null) {
+            areaTimer?.cancel();
+            areaTimer = Timer(const Duration(milliseconds: 400), () {
+              if (mounted && start == null && end == null) {
+                searchArea.value = true;
+              }
+            });
+          }
           if (gesture && navigating) freeCamera();
         },
       ),
@@ -3798,24 +3922,9 @@ class _PlannerState extends State<Planner>
                 child: navigating
                     ? Transform.rotate(
                         angle: heading * 3.141592653589793 / 180,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            const Icon(
-                              Icons.navigation_rounded,
-                              size: 42,
-                              color: Colors.white,
-                              shadows: [
-                                Shadow(color: Colors.black54, blurRadius: 8),
-                              ],
-                            ),
-                            Icon(
-                              Icons.navigation_rounded,
-                              key: const ValueKey('vehicle-heading'),
-                              size: 33,
-                              color: const Color(0xff3478f6),
-                            ),
-                          ],
+                        child: TravelMarker(
+                          travel,
+                          key: const ValueKey('vehicle-heading'),
                         ),
                       )
                     : TweenAnimationBuilder<double>(
@@ -4131,6 +4240,7 @@ class _PlannerState extends State<Planner>
         children: [
           if (locationHint != null)
             Text(locationHint!, style: const TextStyle(fontSize: 12)),
+          suggestionCard(),
           UpdateNotice(updates, showUpdates),
           homeDock(),
         ],
@@ -4434,7 +4544,8 @@ class _PlannerState extends State<Planner>
                     'Auto-start on · Above 10 km/h for 5 seconds',
                     style: TextStyle(fontSize: 12),
                   ),
-                if (!walking &&
+                if (!large &&
+                    !walking &&
                     profile != null &&
                     profile!.left < drive.fuel(vehicle) &&
                     !mutedAids.contains(Aid.fuel))
@@ -4451,6 +4562,21 @@ class _PlannerState extends State<Planner>
         ),
         if (large) ...[
           const Divider(height: 20),
+          if (!walking && profile == null && !mutedAids.contains(Aid.fuel))
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.local_gas_station_outlined),
+              title: const Text('Estimate fuel range'),
+              subtitle: const Text('Set your vehicle and tank level'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: garage,
+            ),
+          if (!walking && profile != null && !mutedAids.contains(Aid.fuel))
+            FuelCard(
+              FuelPlan(profile!, drive.fuel(vehicle)),
+              () => alongRoad(Nearby.fuel),
+              garage,
+            ),
           if (lines.length > 1) RoadPicker(lines, road, pickRoad),
           Wrap(
             spacing: 6,
@@ -4491,6 +4617,12 @@ class _PlannerState extends State<Planner>
                   icon: const Icon(Icons.place_outlined),
                   label: const Text('Along your route'),
                 ),
+                if (!walking)
+                  TextButton.icon(
+                    onPressed: () => showRoadReport(context, drive),
+                    icon: const Icon(Icons.add_road_rounded),
+                    label: const Text('Road conditions'),
+                  ),
               ],
               if (drive.steps.isNotEmpty)
                 TextButton.icon(
@@ -4563,11 +4695,29 @@ class _PlannerState extends State<Planner>
               ? 'Route ends · ${distanceLabel(destinationGap)} from pin'
               : 'Destination reached')
         : 'In ${distanceLabel(p.toTurn)}';
-    return Material(
-      color: night ? const Color(0xff162744) : const Color(0xff113957),
-      elevation: 7,
-      shadowColor: Colors.black38,
-      borderRadius: BorderRadius.circular(24),
+    final approaching =
+        p != null && !p.offRoute && !p.arrived && p.toTurn < 150;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 320),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: approaching
+              ? const [Color(0xff006354), Color(0xff004445)]
+              : night
+              ? const [Color(0xff192f51), Color(0xff101e33)]
+              : const [Color(0xff154473), Color(0xff122948)],
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Colors.black26,
+            blurRadius: 16,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
@@ -4587,14 +4737,26 @@ class _PlannerState extends State<Planner>
                 ),
               )
             else
-              Icon(
-                p == null || p.offRoute
-                    ? Icons.gps_off
-                    : p.arrived
-                    ? Icons.flag
-                    : turnIcon(p.next),
-                color: Colors.white,
-                size: 35,
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 230),
+                child: Container(
+                  key: ValueKey((p?.next, p?.offRoute, p?.arrived)),
+                  width: 50,
+                  height: 50,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: .13),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Icon(
+                    p == null || p.offRoute
+                        ? Icons.gps_off
+                        : p.arrived
+                        ? Icons.flag
+                        : turnIcon(p.next),
+                    color: Colors.white,
+                    size: 32,
+                  ),
+                ),
               ),
             const SizedBox(width: 14),
             Expanded(
@@ -4668,17 +4830,33 @@ class _PlannerState extends State<Planner>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    p == null
-                        ? 'Finding GPS…'
-                        : p.offRoute
-                        ? (rerouting ? 'Rerouting…' : 'Checking route…')
-                        : '${(p.left / 1000).toStringAsFixed(1)} km · ${durationLabel(p.seconds)} · ETA ${eta(p.seconds)}',
-                    style: title.copyWith(
-                      fontSize: 17,
-                      color: night ? Colors.white : ink,
+                  if (p == null || p.offRoute)
+                    Text(
+                      p == null
+                          ? 'Finding GPS…'
+                          : rerouting
+                          ? 'Rerouting…'
+                          : 'Checking route…',
+                      style: title.copyWith(fontSize: 17),
+                    )
+                  else ...[
+                    Text(
+                      durationLabel(p.seconds),
+                      style: TextStyle(
+                        color: night ? const Color(0xff6ee8bf) : green,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 22,
+                        letterSpacing: -.6,
+                      ),
                     ),
-                  ),
+                    Text(
+                      '${(p.left / 1000).toStringAsFixed(1)} km · ETA ${eta(p.seconds)}',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                   Text(
                     legIndex < stops.length
                         ? 'Stop ${legIndex + 1} · ${stops[legIndex].name}'

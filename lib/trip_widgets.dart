@@ -174,13 +174,36 @@ class TripProgress extends StatelessWidget {
           duration: const Duration(milliseconds: 650),
           curve: Curves.easeOutCubic,
           tween: Tween(begin: 0.0, end: fraction),
-          builder: (_, value, _) => LinearProgressIndicator(
-            semanticsLabel: 'Trip progress',
-            value: value,
-            minHeight: 7,
-            borderRadius: BorderRadius.circular(8),
-            color: colors.primary,
-            backgroundColor: colors.surfaceContainerHighest,
+          builder: (_, value, _) => SizedBox(
+            height: 16,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                LinearProgressIndicator(
+                  semanticsLabel: 'Trip progress',
+                  value: value,
+                  minHeight: 7,
+                  borderRadius: BorderRadius.circular(8),
+                  color: colors.primary,
+                  backgroundColor: colors.surfaceContainerHighest,
+                ),
+                Align(
+                  alignment: Alignment(value * 2 - 1, 0),
+                  child: Container(
+                    width: 16,
+                    height: 16,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: colors.primary,
+                      border: Border.all(color: colors.surface, width: 2),
+                      boxShadow: const [
+                        BoxShadow(color: Colors.black26, blurRadius: 4),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ],

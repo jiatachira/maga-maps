@@ -177,7 +177,7 @@ void main() {
       ) async {
         calls.add(call.method);
         if (call.method == 'checkPermission') return 2;
-        return position;
+        return {...position, 'timestamp': clock.now().millisecondsSinceEpoch};
       });
       await t.pumpWidget(const Maga(tiles: false));
       await t.pumpAndSettle();
@@ -206,7 +206,10 @@ void main() {
           'isLocationServiceEnabled' => true,
           'checkPermission' => 0,
           'requestPermission' => 2,
-          'getCurrentPosition' => position,
+          'getCurrentPosition' => {
+            ...position,
+            'timestamp': clock.now().millisecondsSinceEpoch,
+          },
           _ => null,
         };
       });

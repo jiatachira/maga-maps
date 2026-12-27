@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'journey.dart';
+import 'catalog.dart';
 import 'trips.dart';
 import 'panels.dart';
 import 'logbook.dart';
@@ -47,6 +48,8 @@ class AlongPage extends StatefulWidget {
     this.vehicle,
     this.remaining, {
     this.initial,
+    this.catalog,
+    this.remainingLitres,
     super.key,
   });
   final TripApi api;
@@ -60,6 +63,8 @@ class AlongPage extends StatefulWidget {
   final Vehicle vehicle;
   final Progress remaining;
   final Nearby? initial;
+  final PlaceCatalog? catalog;
+  final double? remainingLitres;
   @override
   State<AlongPage> createState() => _AlongState();
 }
@@ -102,10 +107,24 @@ class _AlongState extends State<AlongPage> {
     });
     final a = widget.from + offset, b = math.min(limit, a + 6000);
     try {
-      final places = await widget.api.nearby(
-        selected,
-        widget.journey.at((a + b) / 2).point,
-      );
+      final centre = widget.journey.at((a + b) / 2).point;
+      final places =
+          await widget.catalog?.lookup(
+            selected.tag.split(':').last,
+            centre,
+            radius: 4000,
+          ) ??
+          <Place>[];
+      if (!mounted || epoch != id) return;
+      if (places.isNotEmpty) {
+        setState(() => options = along(widget.journey, a, places, b));
+      }
+      try {
+        final online = await widget.api.nearby(selected, centre);
+        places.addAll(online);
+      } catch (_) {
+        if (places.isEmpty) rethrow;
+      }
       if (!mounted || epoch != id) return;
       options = along(widget.journey, a, places, b);
       if (options.isEmpty) message = 'No matching places on this stretch.';
@@ -129,7 +148,17 @@ class _AlongState extends State<AlongPage> {
       final route = roads[preferred(roads, widget.preference, widget.vehicle)];
       final extra = route.metres - widget.remaining.left;
       final time = (route.seconds - widget.remaining.seconds) / 60;
-      return 'Route change  ${extra >= 0 ? "+" : "−"}${distanceLabel(extra.abs())}  ·  ${time >= 0 ? "+" : ""}${time.round()} min';
+      final available = widget.remainingLitres;
+      String check = '';
+      if (selected == Nearby.fuel &&
+          available != null &&
+          route.legs.length >= 2) {
+        final leg = route.legs.first;
+        final litres = leg.fuel(widget.vehicle);
+        check =
+            '${distanceLabel(leg.metres)} to station · ~${litres.toStringAsFixed(2)} L needed\n${litres > available ? "Beyond your estimated fuel range" : "Within estimated range, before reserve"}\n';
+      }
+      return '${check}Route change  ${extra >= 0 ? "+" : "−"}${distanceLabel(extra.abs())}  ·  ${time >= 0 ? "+" : ""}${time.round()} min';
     } catch (_) {
       return 'Could not calculate a safe route via this stop.';
     }
@@ -232,6 +261,10 @@ class _AlongState extends State<AlongPage> {
               ),
             ],
           ),
+          if (selected == Nearby.fuel && widget.remainingLitres != null)
+            Text(
+              'Estimated range ${(widget.remainingLitres! * widget.vehicle.kmpl).floor()} km · Select a station to check the detour.',
+            ),
           if (busy) const LinearProgressIndicator(),
           if (message != null)
             TextButton(onPressed: search, child: Text(message!)),

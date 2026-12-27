@@ -322,3 +322,162 @@ Future<bool?> showPlaceDetails(
     ),
   );
 }
+
+class AreaExplorer extends StatefulWidget {
+  const AreaExplorer(this.catalog, this.centre, this.details, {super.key});
+  final PlaceCatalog catalog;
+  final LatLng centre;
+  final Future<bool?> Function(BuildContext, Place) details;
+  @override
+  State<AreaExplorer> createState() => _AreaExplorerState();
+}
+
+class _AreaExplorerState extends State<AreaExplorer> {
+  static const sections = <String, List<String>>{
+    'All': [],
+    'Food': ['restaurant', 'fast_food', 'food_court', 'bakery', 'ice_cream'],
+    'Coffee': ['cafe'],
+    'Attractions': [
+      'attraction',
+      'museum',
+      'park',
+      'viewpoint',
+      'historic_site',
+      'zoo',
+      'gallery',
+      'theme_park',
+      'beach',
+    ],
+    'Hotels': ['hotel', 'guest_house', 'hostel', 'lodging', 'resort'],
+    'Shopping': [
+      'supermarket',
+      'convenience',
+      'mall',
+      'shopping',
+      'clothes',
+      'electronics_store',
+      'fashion_and_apparel_store',
+      'retail',
+    ],
+    'Fuel': ['fuel', 'charging_station'],
+    'Hospitals': ['hospital', 'clinic', 'doctors'],
+    'Parking': ['parking'],
+    'Banking': ['atm', 'bank'],
+  };
+  String category = 'All';
+  int request = 0;
+  List<Place>? entries;
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    final id = ++request;
+    final places = await widget.catalog.lookup(
+      sections[category]!.join('|'),
+      widget.centre,
+      radius: 4000,
+    );
+    if (mounted && request == id) {
+      setState(
+        () => entries = places
+            .where((p) => metresBetween(widget.centre, p.point) <= 4000)
+            .take(40)
+            .toList(),
+      );
+    }
+  }
+
+  Future<void> view(Place p) async {
+    final go = await widget.details(context, p);
+    if (mounted && go == true) Navigator.pop(context, p);
+  }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: FractionallySizedBox(
+      heightFactor: .8,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Text(
+              'Discover nearby',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 4, 20, 12),
+            child: Text('Within 4 km of the map centre'),
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                for (final label in sections.keys)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(label),
+                      selected: category == label,
+                      onSelected: (_) {
+                        setState(() {
+                          category = label;
+                          entries = null;
+                        });
+                        load();
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: entries == null
+                ? const Center(child: CircularProgressIndicator())
+                : entries!.isEmpty
+                ? const Center(
+                    child: Text(
+                      'No matches. Move the map or try another category.',
+                    ),
+                  )
+                : ListView.builder(
+                    key: ValueKey(category),
+                    itemCount: entries!.length,
+                    itemBuilder: (ctx, i) {
+                      final p = entries![i];
+                      final (icon, color) = symbolFor(p.kind);
+                      return ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: color.withValues(alpha: .13),
+                          child: Icon(icon, color: color),
+                        ),
+                        title: Text(
+                          p.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          p.detail.isEmpty
+                              ? p.kind.replaceAll('_', ' ')
+                              : p.detail,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: Text(
+                          distanceLabel(metresBetween(widget.centre, p.point)),
+                        ),
+                        onTap: () => view(p),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
