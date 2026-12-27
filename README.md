@@ -18,6 +18,8 @@ Type at least two characters for suggestions after a short pause. Try “kolamba
 
 Generate with Python 3.13 and osmium 4.4.0 using `python tool/prepare_pois.py sri-lanka-latest.osm.pbf assets`. The scheduled GitHub workflow rebuilds the catalogue each week and commits changed data only. On launch the Android app checks a small manifest on GitHub at most daily after a successful check, without transmitting search terms or coordinates. If changed, it downloads the compressed snapshot, verifies its size, SHA-256, schema and rows, then switches to it on next launch. A failed fetch leaves the previous copy usable.
 
+The weekly build also incorporates the [Colombo supplement](data/colombo/README.md), based on Overture Maps and OpenStreetMap. The supplement is a fixed snapshot. Matching current OpenStreetMap records take priority.
+
 ## Choosing a road
 
 The OpenStreetMap build starts with Smart Route for vehicles or Fastest for walking. Tap a road or time bubble or swipe sideways on the summary. The selected route appears in blue. Badges identify the categories it wins and estimates compare it to your previous selection. All category winners are kept and distinct alternatives are added when available. Time bubbles can be hidden when space is limited. Swipe down to collapse the summary. Swipe up or tap the arrow for all roads, route preferences, stops, preview and directions. Share route opens the Android share sheet with endpoint and stop coordinates, a road name and estimates. Other apps may recalculate a different path.

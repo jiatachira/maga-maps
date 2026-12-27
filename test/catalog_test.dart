@@ -65,6 +65,13 @@ void main() {
   test('Sri Lanka data has POIs around Colombo and other towns and validates integrity', () {
     final index = decodeCatalog(bytes, meta);
     expect(index.length, greaterThan(10000));
+    const colomboPin = LatLng(6.920575, 79.8467619);
+    const restaurant = 'The Bavarian German Restaurant and pub';
+    expect(index.search(restaurant, colomboPin).first.name, restaurant);
+    expect(
+      index.around(colomboPin, 100, kind: 'restaurant').map((p) => p.name),
+      contains(restaurant),
+    );
     for (final p in [
       town,
       const LatLng(9.6615, 80.0255),
