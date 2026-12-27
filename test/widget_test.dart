@@ -428,6 +428,52 @@ void main() {
       await expectLater(api.routes(a, b), throwsA(isA<TripError>()));
     }
   });
+  testWidgets(
+    'Theme is persisted and system changes apply only in system mode',
+    (t) async {
+      final platform = t.binding.platformDispatcher;
+      platform.platformBrightnessTestValue = Brightness.light;
+      addTearDown(platform.clearPlatformBrightnessTestValue);
+      Future<void> tap(Finder f) async {
+        await t.ensureVisible(f);
+        await t.tap(f);
+        await t.pumpAndSettle();
+      }
+
+      Future<void> chooseTheme(String label) async {
+        await tap(find.byTooltip('Navigation settings'));
+        await tap(find.byType(DropdownButtonFormField<Appearance>));
+        await tap(find.text(label).last);
+        await tap(find.text('Save navigation settings'));
+      }
+
+      Brightness theme() =>
+          Theme.of(t.element(find.byType(Planner))).brightness;
+      await t.pumpWidget(const Maga(tiles: false));
+      await t.pumpAndSettle();
+      await chooseTheme('Dark');
+      expect(theme(), Brightness.dark);
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pumpWidget(const Maga(tiles: false));
+      await t.pumpAndSettle();
+      expect(theme(), Brightness.dark);
+      await chooseTheme('System default');
+      expect(theme(), Brightness.light);
+      platform.platformBrightnessTestValue = Brightness.dark;
+      await t.pumpAndSettle();
+      expect(theme(), Brightness.dark);
+      await chooseTheme('Light');
+      expect(theme(), Brightness.light);
+      await chooseTheme('Auto');
+      expect(
+        theme(),
+        clock.now().hour >= 18 || clock.now().hour < 6
+            ? Brightness.dark
+            : Brightness.light,
+      );
+    },
+  );
+
   testWidgets('Avoid narrow roads persists after restart', (t) async {
     for (var run = 0; run < 2; run++) {
       await t.pumpWidget(const Maga(tiles: false));

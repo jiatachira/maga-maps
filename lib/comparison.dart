@@ -113,17 +113,21 @@ class RouteCard extends StatelessWidget {
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) {
-    final color = category.color;
+    final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final color = dark
+        ? Color.lerp(category.color, Colors.white, .48)!
+        : category.color;
     final fuel = drive.fuel(vehicle);
     return Semantics(
       selected: selected,
       button: true,
       child: Material(
-        color: selected ? color.withValues(alpha: .075) : Colors.white,
+        color: selected ? color.withValues(alpha: .075) : scheme.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
           side: BorderSide(
-            color: selected ? color : const Color(0xffdce4ee),
+            color: selected ? color : scheme.outlineVariant,
             width: selected ? 1.8 : 1,
           ),
         ),
@@ -150,7 +154,7 @@ class RouteCard extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
-                          color: category == Preference.eco
+                          color: !dark && category == Preference.eco
                               ? const Color(0xffac4700)
                               : color,
                         ),
@@ -181,10 +185,7 @@ class RouteCard extends StatelessWidget {
                 ),
                 Text(
                   '${(drive.metres / 1000).toStringAsFixed(2)} km  ·  ${fuel.toStringAsFixed(2)} L',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xff42546d),
-                  ),
+                  style: const TextStyle(fontSize: 12),
                 ),
               ],
             ),

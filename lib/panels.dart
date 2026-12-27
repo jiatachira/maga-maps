@@ -14,7 +14,6 @@ const green = Color(0xff007955);
 const muted = Color(0xff596b84);
 const pale = Color(0xffeff4fb);
 const title = TextStyle(
-  color: ink,
   fontSize: 21,
   fontWeight: FontWeight.w800,
   letterSpacing: -.6,
@@ -62,7 +61,9 @@ class Categories extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(right: 7, bottom: 5),
             child: Material(
-              color: selected == c ? blue : Colors.white,
+              color: selected == c
+                  ? blue
+                  : Theme.of(context).colorScheme.surface,
               elevation: 3,
               shadowColor: Colors.black26,
               shape: const StadiumBorder(),
@@ -81,6 +82,8 @@ class Categories extends StatelessWidget {
                         size: 18,
                         color: selected == c
                             ? Colors.white
+                            : Theme.of(context).brightness == Brightness.dark
+                            ? Theme.of(context).colorScheme.primary
                             : c == Nearby.fuel
                             ? green
                             : blue,
@@ -89,7 +92,7 @@ class Categories extends StatelessWidget {
                       Text(
                         c.label,
                         style: TextStyle(
-                          color: selected == c ? Colors.white : ink,
+                          color: selected == c ? Colors.white : null,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -246,7 +249,10 @@ class _FinderState extends State<Finder> {
         ])
           SimpleDialogOption(
             onPressed: () => launchUrl(Uri.parse(item.$2)),
-            child: Text(item.$1, style: const TextStyle(color: blue)),
+            child: Text(
+              item.$1,
+              style: TextStyle(color: Theme.of(context).colorScheme.primary),
+            ),
           ),
       ],
     ),
@@ -288,10 +294,7 @@ class _FinderState extends State<Finder> {
               Expanded(
                 child: Text(
                   label,
-                  style: const TextStyle(
-                    color: muted,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),
               if (matches)
@@ -356,9 +359,11 @@ class _FinderState extends State<Finder> {
                   children: [
                     Text(
                       sriLanka ? 'Sri Lanka' : 'World',
-                      style: const TextStyle(color: blue),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
                     ),
-                    const Icon(Icons.expand_more, color: blue),
+                    const Icon(Icons.expand_more),
                   ],
                 ),
               ),
@@ -415,7 +420,7 @@ class _FinderState extends State<Finder> {
                     ),
                     if (results == null && widget.origin)
                       ListTile(
-                        leading: const Icon(Icons.my_location, color: blue),
+                        leading: const Icon(Icons.my_location),
                         title: const Text('Use my location'),
                         onTap: () => pick(Pick.gps),
                       ),
@@ -436,7 +441,7 @@ class _FinderState extends State<Finder> {
                     ),
                   if (!widget.savedOnly)
                     ListTile(
-                      leading: const Icon(Icons.pin_drop_outlined, color: blue),
+                      leading: const Icon(Icons.pin_drop_outlined),
                       title: const Text('Choose on map'),
                       onTap: () => pick(Pick.pin),
                     ),
@@ -470,7 +475,7 @@ class _FinderState extends State<Finder> {
                 padding: EdgeInsets.all(8),
                 child: Text(
                   '© OpenStreetMap contributors · GeoNames · Info',
-                  style: TextStyle(fontSize: 12, color: muted),
+                  style: TextStyle(fontSize: 12),
                 ),
               ),
             ),
@@ -571,6 +576,10 @@ class _ResultMapState extends State<ResultMap> {
                 children: [
                   if (widget.google)
                     g.GoogleMap(
+                      colorScheme:
+                          Theme.of(context).brightness == Brightness.dark
+                          ? g.MapColorScheme.dark
+                          : g.MapColorScheme.light,
                       initialCameraPosition: g.CameraPosition(
                         target: googlePoint(p.point),
                         zoom: 16,
@@ -616,6 +625,10 @@ class _ResultMapState extends State<ResultMap> {
                       children: [
                         if (widget.tiles)
                           TileLayer(
+                            tileBuilder:
+                                Theme.of(context).brightness == Brightness.dark
+                                ? darkModeTileBuilder
+                                : null,
                             urlTemplate: TripApi.tiles,
                             maxNativeZoom: 19,
                             userAgentPackageName: 'lk.maga.maga',
@@ -690,7 +703,7 @@ class _ResultMapState extends State<ResultMap> {
                           padding: EdgeInsets.all(3),
                           child: Text(
                             '© OpenStreetMap contributors · GeoNames',
-                            style: TextStyle(fontSize: 11),
+                            style: TextStyle(fontSize: 11, color: ink),
                           ),
                         ),
                       ),
@@ -709,12 +722,14 @@ class _ResultMapState extends State<ResultMap> {
                   children: [
                     Row(
                       children: [
-                        Icon(widget.icon, color: blue),
+                        Icon(
+                          widget.icon,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             '${index + 1} of $count · ${distanceLabel(metresBetween(widget.centre, p.point))} from centre',
-                            style: const TextStyle(color: muted),
                           ),
                         ),
                         IconButton(
@@ -742,7 +757,6 @@ class _ResultMapState extends State<ResultMap> {
                         p.detail,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: muted),
                       ),
                     const SizedBox(height: 12),
                     FilledButton.icon(
@@ -796,7 +810,6 @@ class _VehicleFormState extends State<VehicleForm> {
             const SizedBox(height: 8),
             const Text(
               'Idle fuel covers traffic delays. Both vehicles share the fuel price. Defaults are examples.',
-              style: TextStyle(color: muted),
             ),
             for (int i = 0; i < 3; i++)
               Padding(
@@ -851,7 +864,13 @@ class _VehicleFormState extends State<VehicleForm> {
 IconData turnIcon(LegStep step) {
   if (step.type == 'arrive') return Icons.flag_rounded;
   if (step.type == 'depart') return Icons.navigation_rounded;
-  if (step.type.contains('roundabout')) return Icons.roundabout_right;
+  if (step.circleEntry) {
+    return step.entersLeft ? Icons.roundabout_left : Icons.roundabout_right;
+  }
+  if (step.circleExit) {
+    return step.entersLeft ? Icons.turn_slight_left : Icons.turn_slight_right;
+  }
+  if (step.modifier == 'uturn left') return Icons.u_turn_left;
   if (step.modifier == 'uturn') return Icons.u_turn_right;
   if (step.modifier.contains('left')) return Icons.turn_left;
   if (step.modifier.contains('right')) return Icons.turn_right;
@@ -871,7 +890,10 @@ class StepsPage extends StatelessWidget {
         itemBuilder: (context, i) {
           final s = drive.steps[i];
           return ListTile(
-            leading: Icon(turnIcon(s), color: blue),
+            leading: Icon(
+              turnIcon(s),
+              color: Theme.of(context).colorScheme.primary,
+            ),
             title: Text(s.instruction),
             subtitle: s.metres > 0
                 ? Text('Follow for ${distanceLabel(s.metres)}')

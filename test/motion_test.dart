@@ -1,3 +1,6 @@
+import 'package:flutter/material.dart';
+import 'package:maga/trip_record.dart';
+import 'package:maga/panels.dart' show turnIcon;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
@@ -23,6 +26,53 @@ Position fix(
   speedAccuracy: 0.5,
 );
 void main() {
+  test('Stationary jitter stays at zero and missing samples are not stops', () {
+    final record = TripRecord(base);
+    for (var i = 0; i <= 10; i++) {
+      final p = fix(i, speed: i.isEven ? .33 : 0);
+      expect(speedKmh(p), 0);
+      record.record(p);
+    }
+    expect(record.metres, 0);
+    expect(record.stopped.inSeconds, 10);
+    record.breakTracking();
+    for (var i = 12; i <= 22; i++) {
+      record.record(fix(i, speed: 10));
+    }
+    record.record(fix(60, speed: 0));
+    expect(record.moving.inSeconds, 10);
+    expect(record.metres, 100);
+    expect(record.stopped.inSeconds, 10);
+    expect(
+      tripTime(record.elapsed(base.add(const Duration(seconds: 60)))),
+      '00:01:00',
+    );
+  });
+  test('Roundabouts enter left, preserve the exit and do not reverse real right turns', () {
+    LegStep step(String type) => LegStep({
+      'distance': 50,
+      'duration': 9,
+      'name': 'Fort Road',
+      'geometry': {
+        'coordinates': [
+          [79.9, 6.9],
+          [79.91, 6.91],
+        ],
+      },
+      'maneuver': {'type': type, 'modifier': 'right', 'exit': 3},
+    });
+    for (final kind in ['roundabout', 'rotary', 'roundabout turn']) {
+      final s = step(kind);
+      expect(turnIcon(s), Icons.roundabout_left);
+      final spoken = VoiceCues().update(
+        Progress(0, 200, 10, 40, s, s.path.first, 0),
+      );
+      expect(spoken, contains('left and take exit 3 onto Fort Road'));
+    }
+    expect(turnIcon(step('turn')), Icons.turn_right);
+    expect(turnIcon(step('exit rotary')), Icons.turn_slight_left);
+  });
+
   test('Night map uses local 18:00 and 06:00 boundaries', () {
     for (final hour in [0, 5, 6, 17, 18, 23]) {
       expect(

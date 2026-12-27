@@ -36,9 +36,10 @@ LegStep _step(Json m, List<LatLng> path) {
     _ => 'turn',
   };
   final String direction = switch (code) {
-    9 || 10 || 11 || 19 || 21 || 24 || 37 => 'right',
-    12 || 13 => 'uturn',
-    14 || 15 || 16 || 20 || 22 || 25 || 38 => 'left',
+    9 || 10 || 11 || 18 || 20 || 23 || 37 => 'right',
+    12 => 'uturn',
+    13 => 'uturn left',
+    14 || 15 || 16 || 19 || 21 || 24 || 38 => 'left',
     _ => 'straight',
   };
   return LegStep.fromDirections(
@@ -47,6 +48,8 @@ LegStep _step(Json m, List<LatLng> path) {
     road: (m['street_names'] as List?)?.firstOrNull ?? '',
     type: kind,
     modifier: direction,
+    exit: m['roundabout_exit_count'] as int?,
+    drivingSide: m['drive_on_right'] == true ? 'right' : null,
     instruction: m['instruction'] as String,
     path: path.sublist(
       m['begin_shape_index'],

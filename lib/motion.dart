@@ -19,7 +19,8 @@ int? speedKmh(Position? fix) {
       fix.speedAccuracy > 2) {
     return null;
   }
-  return (fix.speed * 3.6).round();
+  // Suppress walking-scale sensor drift when stopped (including 1 km/h).
+  return fix.speed < 0.55 ? 0 : (fix.speed * 3.6).round();
 }
 
 /// Validate a stream by fix timestamps, never by time spent waiting for GPS.

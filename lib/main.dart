@@ -21,6 +21,8 @@ import 'trips.dart';
 import 'updates.dart';
 import 'signals.dart';
 import 'journey.dart';
+import 'trip_record.dart';
+import 'trip_widgets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -34,7 +36,17 @@ Future<void> main() async {
   runApp(Maga(googleHeaders: headers));
 }
 
-class Maga extends StatelessWidget {
+enum Appearance {
+  auto('Auto'),
+  light('Light'),
+  dark('Dark'),
+  system('System default');
+
+  const Appearance(this.label);
+  final String label;
+}
+
+class Maga extends StatefulWidget {
   const Maga({
     super.key,
     this.client,
@@ -47,7 +59,42 @@ class Maga extends StatelessWidget {
   final bool tiles;
   final Map<String, String>? googleHeaders;
   @override
+  State<Maga> createState() => _MagaState();
+}
+
+class _MagaState extends State<Maga> {
+  bool dark = nightAt(clock.now());
+
+  @override
   Widget build(BuildContext context) => MaterialApp(
+    themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+    darkTheme: ThemeData(
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: blue,
+        brightness: Brightness.dark,
+      ).copyWith(surface: ink, primary: const Color(0xffa6caff)),
+      scaffoldBackgroundColor: ink,
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide.none,
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(48, 50),
+          textStyle: const TextStyle(
+            fontFamily: "Roboto",
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+        ),
+      ),
+    ),
     debugShowCheckedModeBanner: false,
     title: 'Maga Maps',
     theme: ThemeData(
@@ -85,16 +132,21 @@ class Maga extends StatelessWidget {
       ),
     ),
     home: Planner(
-      fixes: fixes,
-      client: client,
-      tiles: tiles,
-      googleHeaders: googleHeaders,
+      onDark: (value) {
+        if (dark != value) setState(() => dark = value);
+      },
+      fixes: widget.fixes,
+      client: widget.client,
+      tiles: widget.tiles,
+      googleHeaders: widget.googleHeaders,
     ),
   );
 }
 
 class Planner extends StatefulWidget {
+  final ValueChanged<bool> onDark;
   const Planner({
+    required this.onDark,
     super.key,
     required this.client,
     required this.tiles,
@@ -121,6 +173,9 @@ class _PlannerState extends State<Planner>
   );
   late final playback = AnimationController(vsync: this);
   Journey? journey;
+  TripRecord? trip;
+  Position? startFix;
+  double tripTotal = 0, routeDone = 0;
   LatLng? vehiclePoint;
   double travelled = 0, cameraZoom = 17;
   double fromMetres = 0,
@@ -372,13 +427,27 @@ class _PlannerState extends State<Planner>
   );
   final updates = AppUpdates();
   bool avoidNarrow = false;
+  Appearance appearance = Appearance.auto;
   bool night = nightAt(clock.now());
   Timer? nightTimer, speedTimeout;
   int? speed;
 
   void refreshNight() {
-    final dark = nightAt(clock.now());
+    final dark = switch (appearance) {
+      Appearance.auto => nightAt(clock.now()),
+      Appearance.light => false,
+      Appearance.dark => true,
+      Appearance.system =>
+        WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+            Brightness.dark,
+    };
     if (dark != night) setState(() => night = dark);
+    widget.onDark(dark);
+  }
+
+  @override
+  void didChangePlatformBrightness() {
+    if (appearance == Appearance.system) refreshNight();
   }
 
   void readSpeed(Position? fix) {
@@ -505,7 +574,11 @@ class _PlannerState extends State<Planner>
         autoStart = j['autoStart'] == true;
         voice = j['voice'] != false;
         saved.addAll(places);
+        appearance =
+            Appearance.values.where((a) => a.name == j['theme']).firstOrNull ??
+            Appearance.auto;
       });
+      refreshNight();
     } catch (_) {
       if (mounted) {
         notice(
@@ -533,6 +606,7 @@ class _PlannerState extends State<Planner>
           'avoidNarrow': avoidNarrow,
           'autoStart': autoStart,
           'voice': voice,
+          'theme': appearance.name,
           'price': vehicle.price,
           'saved': saved.map((p) => p.toJson()).toList(),
         }),
@@ -857,6 +931,7 @@ class _PlannerState extends State<Planner>
     try {
       await locationAccess(prompt: prompt);
       final p = await acquireFix(starting);
+      if (starting) startFix = p;
       if (automatic) lastFix = p.timestamp;
       retryLocation = false;
       return LatLng(p.latitude, p.longitude);
@@ -910,6 +985,7 @@ class _PlannerState extends State<Planner>
       picking == null;
 
   void haltTracking() {
+    trip?.breakTracking();
     readSpeed(null);
     trackingEpoch++;
     stream?.cancel();
@@ -1054,7 +1130,12 @@ class _PlannerState extends State<Planner>
       deviation = Deviation();
       cues = VoiceCues();
       setState(() {
-        readSpeed(fix);
+        final initial = fix ?? startFix;
+        trip = TripRecord(clock.now());
+        if (initial != null) trip!.record(initial);
+        tripTotal = match.left;
+        routeDone = 0;
+        readSpeed(initial);
         gps = match.snapped;
         progress = match;
         navigating = true;
@@ -1111,6 +1192,12 @@ class _PlannerState extends State<Planner>
     }
     final point = match.offRoute ? actual : match.snapped;
     setState(() {
+      trip?.record(fix);
+      // Route progress follows the remaining path. The summary measures
+      // movement independently, even when the driver takes a detour.
+      if (!match.offRoute && speedKmh(fix) != 0) {
+        routeDone = (tripTotal - match.left).clamp(0.0, tripTotal);
+      }
       readSpeed(fix);
       gps = point;
       lastFix = fix.timestamp;
@@ -1180,6 +1267,8 @@ class _PlannerState extends State<Planner>
           ..clear()
           ..addAll(pendingStops);
         resetJourney(replacement, match);
+        routeDone = trip!.metres;
+        tripTotal = routeDone + match.left;
         routes = candidates;
         comparison = next;
         progress = match;
@@ -1199,6 +1288,9 @@ class _PlannerState extends State<Planner>
   }
 
   void stop() {
+    final completed = trip;
+    trip = null;
+    final finished = clock.now();
     glide.stop();
     playback.stop();
     recenter?.cancel();
@@ -1217,6 +1309,14 @@ class _PlannerState extends State<Planner>
       rerouting = false;
       progress = null;
     });
+    if (completed != null) {
+      showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        builder: (_) => TripSummary(completed, finished, end!.name),
+      );
+    }
     WidgetsBinding.instance.endOfFrame.then((_) {
       if (mounted && !navigating) fit();
     });
@@ -1224,12 +1324,13 @@ class _PlannerState extends State<Planner>
 
   Future<void> navigationSettings() async {
     motion.reset();
-    final options = await showModalBottomSheet<(bool, bool, bool)>(
+    bool auto = autoStart, sound = voice, narrow = avoidNarrow;
+    var themeChoice = appearance;
+    final options = await showModalBottomSheet<(bool, bool, bool, Appearance)>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (ctx) {
-        bool auto = autoStart, sound = voice, narrow = avoidNarrow;
         return StatefulBuilder(
           builder: (ctx, update) => SafeArea(
             child: SingleChildScrollView(
@@ -1264,13 +1365,26 @@ class _PlannerState extends State<Planner>
                       value: narrow,
                       onChanged: (value) => update(() => narrow = value),
                     ),
+                  DropdownButtonFormField<Appearance>(
+                    initialValue: themeChoice,
+                    decoration: const InputDecoration(labelText: 'Theme'),
+                    items: [
+                      for (final a in Appearance.values)
+                        DropdownMenuItem(value: a, child: Text(a.label)),
+                    ],
+                    onChanged: (a) =>
+                        update(() => themeChoice = a ?? themeChoice),
+                  ),
+                  const SizedBox(height: 8),
+                  if (themeChoice == Appearance.auto)
+                    const Text('Auto uses dark mode from 6 pm to 6 am.'),
                   const Text(
-                    'Night map from 6 pm to 6 am. The display stays awake only during guidance. Pan or zoom to explore, then tap Re-center.',
-                    style: TextStyle(color: muted),
+                    'The display stays awake only during guidance. Pan or zoom to explore, then tap Re-center.',
                   ),
                   const SizedBox(height: 12),
                   FilledButton(
-                    onPressed: () => Navigator.pop(ctx, (auto, sound, narrow)),
+                    onPressed: () =>
+                        Navigator.pop(ctx, (auto, sound, narrow, themeChoice)),
                     child: const Text('Save navigation settings'),
                   ),
                   const Divider(height: 28),
@@ -1317,8 +1431,10 @@ class _PlannerState extends State<Planner>
       avoidNarrow = options.$3;
       autoStart = enable;
       voice = options.$2;
+      appearance = options.$4;
       held = false;
     });
+    refreshNight();
     haltTracking();
     save();
     if (recalculate) {
@@ -1399,7 +1515,7 @@ class _PlannerState extends State<Planner>
       child: Scaffold(
         resizeToAvoidBottomInset: false,
         body: AnnotatedRegion<SystemUiOverlayStyle>(
-          value: SystemUiOverlayStyle.dark,
+          value: night ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
           child: Column(
             children: [
               Expanded(
@@ -1522,7 +1638,7 @@ class _PlannerState extends State<Planner>
               ),
               DecoratedBox(
                 decoration: BoxDecoration(
-                  color: navigating && night ? ink : Colors.white,
+                  color: night ? ink : Colors.white,
                   boxShadow: const [
                     BoxShadow(color: Color(0x23132543), blurRadius: 20),
                   ],
@@ -1631,6 +1747,7 @@ class _PlannerState extends State<Planner>
         ),
       );
     }
+    final next = progress?.next;
     final split = navigating && travelled > 0 ? journey?.at(travelled) : null;
     final display = navigating
         ? [comparison!.winners[mode]!]
@@ -1642,7 +1759,9 @@ class _PlannerState extends State<Planner>
         initialZoom: 13.3,
         minZoom: 3,
         maxZoom: 19,
-        backgroundColor: const Color(0xffe6eee9),
+        backgroundColor: night
+            ? const Color(0xff162031)
+            : const Color(0xffe6eee9),
         interactionOptions: const InteractionOptions(
           flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
         ),
@@ -1775,6 +1894,46 @@ class _PlannerState extends State<Planner>
                   child: Text('${i + 1}'),
                 ),
               ),
+            if (navigating &&
+                next != null &&
+                next.path.isNotEmpty &&
+                !progress!.offRoute &&
+                !progress!.arrived &&
+                next.type != 'arrive' &&
+                next.type != 'depart')
+              Marker(
+                point: next.path.first,
+                rotate: true,
+                alignment: Alignment.topCenter,
+                width: 52,
+                height: 66,
+                child: IgnorePointer(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Material(
+                        key: const ValueKey('next-turn-marker'),
+                        color: ink,
+                        shape: const CircleBorder(
+                          side: BorderSide(color: Colors.white, width: 2),
+                        ),
+                        elevation: 4,
+                        child: Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: Icon(
+                            turnIcon(next),
+                            size: 24,
+                            color: Colors.white,
+                            semanticLabel: next.instruction,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 3, width: 3),
+                      Container(width: 3, height: 23, color: ink),
+                    ],
+                  ),
+                ),
+              ),
             if (markerPoint != null)
               Marker(
                 point: markerPoint!,
@@ -1828,7 +1987,7 @@ class _PlannerState extends State<Planner>
   }
 
   Widget floating(Widget child, {double radius = 22}) => Material(
-    color: Colors.white,
+    color: Theme.of(context).colorScheme.surface,
     elevation: 6,
     shadowColor: const Color(0x55203e62),
     borderRadius: BorderRadius.circular(radius),
@@ -1858,7 +2017,10 @@ class _PlannerState extends State<Planner>
               setState(() => headingUp = !headingUp);
               restoreCamera();
             },
-            icon: Icon(headingUp ? Icons.explore : Icons.north, color: blue),
+            icon: Icon(
+              headingUp ? Icons.explore : Icons.north,
+              color: Theme.of(context).colorScheme.primary,
+            ),
           ),
           radius: 16,
         ),
@@ -1898,7 +2060,7 @@ class _PlannerState extends State<Planner>
                   )
                 : Icon(
                     Icons.my_location_rounded,
-                    color: navigating && !follow ? ink : blue,
+                    color: Theme.of(context).colorScheme.primary,
                   ),
           ),
           radius: 16,
@@ -1931,7 +2093,7 @@ class _PlannerState extends State<Planner>
                       'Search Maga Maps',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: muted, fontSize: 17),
+                      style: TextStyle(fontSize: 17),
                     ),
                   ),
                 ],
@@ -1941,7 +2103,7 @@ class _PlannerState extends State<Planner>
         ),
         IconButton(
           tooltip: 'Saved places',
-          icon: const Icon(Icons.bookmark_border_rounded, color: ink),
+          icon: const Icon(Icons.bookmark_border_rounded),
           onPressed: () => choose(false, bookmarks: true),
         ),
         const SizedBox(width: 5),
@@ -1972,7 +2134,7 @@ class _PlannerState extends State<Planner>
                     ? place.detail
                     : place.name,
                 style: TextStyle(
-                  color: place == null ? muted : ink,
+                  color: place == null ? Theme.of(context).hintColor : null,
                   fontSize: 15,
                   fontWeight: FontWeight.w600,
                 ),
@@ -2054,7 +2216,7 @@ class _PlannerState extends State<Planner>
     children: [
       Expanded(
         child: Material(
-          color: pale,
+          color: Theme.of(context).colorScheme.surfaceContainer,
           borderRadius: BorderRadius.circular(15),
           child: Padding(
             padding: const EdgeInsets.all(3),
@@ -2079,14 +2241,14 @@ class _PlannerState extends State<Planner>
                                   m == TravelMode.car
                                       ? Icons.directions_car_rounded
                                       : Icons.two_wheeler_rounded,
-                                  color: m == travel ? Colors.white : muted,
+                                  color: m == travel ? Colors.white : null,
                                   size: 21,
                                 ),
                                 const SizedBox(width: 6),
                                 Text(
                                   m == TravelMode.car ? 'Car' : 'Bike',
                                   style: TextStyle(
-                                    color: m == travel ? Colors.white : ink,
+                                    color: m == travel ? Colors.white : null,
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
@@ -2113,7 +2275,7 @@ class _PlannerState extends State<Planner>
               Badge(isLabelVisible: updates.available != null, child: icon),
           child: Icon(
             autoStart ? Icons.auto_mode : Icons.settings_outlined,
-            color: autoStart ? green : ink,
+            color: autoStart ? green : null,
           ),
         ),
       ),
@@ -2137,7 +2299,7 @@ class _PlannerState extends State<Planner>
         if (!api.google && home)
           const Text(
             'Test build · OpenStreetMap · No live traffic',
-            style: TextStyle(color: muted, fontSize: 12),
+            style: TextStyle(fontSize: 12),
           ),
         if (loading)
           Text(
@@ -2147,7 +2309,7 @@ class _PlannerState extends State<Planner>
         else if (isBike)
           const Text(
             'Bike · Avoid expressways and toll roads',
-            style: TextStyle(color: green, fontWeight: FontWeight.w600),
+            style: TextStyle(fontWeight: FontWeight.w600),
           )
         else if (home)
           Text(locating ? 'Finding your location…' : 'Where to?', style: title),
@@ -2175,10 +2337,7 @@ class _PlannerState extends State<Planner>
         if (!loading && error == null) ...[
           if (home) ...[
             if (!isBike || locationHint != null)
-              Text(
-                locationHint ?? 'Compare time, distance and fuel cost.',
-                style: const TextStyle(color: muted),
-              ),
+              Text(locationHint ?? 'Compare time, distance and fuel cost.'),
             const SizedBox(height: 16),
             Row(
               children: [
@@ -2272,14 +2431,14 @@ class _PlannerState extends State<Planner>
             const SizedBox(height: 8),
             const Text(
               '© OpenStreetMap contributors · Dec 2026',
-              style: TextStyle(color: muted, fontSize: 12),
+              style: TextStyle(fontSize: 12),
             ),
             if (points.isEmpty)
               const ListTile(title: Text('No lights mapped near this route.')),
             for (int i = 0; i < points.length; i++)
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.traffic_rounded, color: ink),
+                leading: const Icon(Icons.traffic_rounded),
                 title: Text('Light ${i + 1}'),
                 subtitle: Text('${distanceLabel(points[i].along)} from start'),
                 trailing: const Icon(Icons.zoom_in_rounded),
@@ -2305,7 +2464,7 @@ class _PlannerState extends State<Planner>
         : ((drive.seconds - baseline).clamp(0, double.infinity) / 60).round();
     final count = lights.length;
     return Material(
-      color: const Color(0xffeef4fa),
+      color: Theme.of(context).colorScheme.surfaceContainer,
       borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -2318,7 +2477,7 @@ class _PlannerState extends State<Planner>
             children: [
               Icon(
                 api.google ? Icons.layers_outlined : Icons.traffic_rounded,
-                color: ink,
+
                 size: 21,
               ),
               const SizedBox(width: 8),
@@ -2330,7 +2489,6 @@ class _PlannerState extends State<Planner>
                   style: const TextStyle(
                     fontWeight: FontWeight.w600,
                     fontSize: 13,
-                    color: ink,
                   ),
                 ),
               ),
@@ -2338,7 +2496,7 @@ class _PlannerState extends State<Planner>
                 api.google
                     ? (trafficLayer ? Icons.visibility : Icons.visibility_off)
                     : Icons.chevron_right,
-                color: muted,
+
                 size: 20,
               ),
             ],
@@ -2414,28 +2572,24 @@ class _PlannerState extends State<Planner>
         if (avoidNarrow)
           const Text(
             'Wider roads preferred · Check local road widths',
-            style: TextStyle(color: muted, fontSize: 12),
+            style: TextStyle(fontSize: 12),
           ),
         for (final line in result.lines)
           if (line.categories.length > 1)
             Text(
               'Same road · ${line.labels}',
-              style: const TextStyle(
-                fontWeight: FontWeight.w700,
-                color: ink,
-                fontSize: 12,
-              ),
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
             ),
         const SizedBox(height: 6),
         if (mode == Preference.smart)
           Text(
             'Smart balances time, distance and fuel with ${drive.turns} turns and ${routeSignals.forPath(drive.path).length} mapped lights.',
-            style: const TextStyle(fontSize: 13, color: ink),
+            style: const TextStyle(fontSize: 13),
           ),
         const Text(
           'Shortest may use small or unpaved roads.',
           style: TextStyle(
-            color: Color(0xff924600),
+            color: Colors.deepOrangeAccent,
             fontWeight: FontWeight.w600,
             fontSize: 12,
           ),
@@ -2443,26 +2597,26 @@ class _PlannerState extends State<Planner>
         if (isBike && api.google)
           const Text(
             'Motorcycle routes are in beta and may miss sidewalks, pedestrian paths or cycling paths. Follow local restrictions.',
-            style: TextStyle(fontSize: 12, color: muted),
+            style: TextStyle(fontSize: 12),
           ),
         for (final warning
             in result.lines.expand((line) => line.drive.warnings).toSet())
-          Text(warning, style: const TextStyle(fontSize: 12, color: muted)),
+          Text(warning, style: const TextStyle(fontSize: 12)),
         if (destinationGap > 75)
           Text(
             'Route ends ${distanceLabel(destinationGap)} from the destination pin. Check the entrance.',
-            style: const TextStyle(color: Color(0xff924600)),
+            style: const TextStyle(color: Colors.deepOrangeAccent),
           ),
         if (metresBetween(start!.point, drive.path.first) > 75)
           Text(
             'Route begins ${distanceLabel(metresBetween(start!.point, drive.path.first))} from the start pin.',
-            style: const TextStyle(color: Color(0xff924600)),
+            style: const TextStyle(color: Colors.deepOrangeAccent),
           ),
         const SizedBox(height: 6),
         if (autoStart && !held)
           const Text(
             'Auto-start on · Above 10 km/h for 5 seconds',
-            style: TextStyle(color: green, fontSize: 12),
+            style: TextStyle(fontSize: 12),
           ),
         if (drive.steps.isNotEmpty || api.google)
           Row(
@@ -2540,7 +2694,7 @@ class _PlannerState extends State<Planner>
                       p.next.type == 'arrive' && legIndex < stops.length
                           ? 'Stop ${legIndex + 1} · ${stops[legIndex].name}'
                           : p.next.instruction,
-                      maxLines: 2,
+                      maxLines: p.next.circleEntry ? 3 : 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: Colors.white, fontSize: 16),
                     ),
@@ -2555,57 +2709,64 @@ class _PlannerState extends State<Planner>
 
   Widget navigationPanel() {
     final p = progress;
-    return Row(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                p == null
-                    ? 'Finding GPS…'
-                    : p.offRoute
-                    ? (rerouting ? 'Rerouting…' : 'Checking route…')
-                    : '${(p.left / 1000).toStringAsFixed(1)} km · ETA ${eta(p.seconds)}',
-                style: title.copyWith(
-                  fontSize: 17,
-                  color: night ? Colors.white : ink,
-                ),
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    p == null
+                        ? 'Finding GPS…'
+                        : p.offRoute
+                        ? (rerouting ? 'Rerouting…' : 'Checking route…')
+                        : '${(p.left / 1000).toStringAsFixed(1)} km · ETA ${eta(p.seconds)}',
+                    style: title.copyWith(
+                      fontSize: 17,
+                      color: night ? Colors.white : ink,
+                    ),
+                  ),
+                  Text(
+                    legIndex < stops.length
+                        ? 'Stop ${legIndex + 1} · ${stops[legIndex].name}'
+                        : '${mode.label} · ${end!.name}',
+                    style: TextStyle(
+                      color: night ? Colors.white70 : muted,
+                      fontSize: 12,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ),
-              Text(
-                legIndex < stops.length
-                    ? 'Stop ${legIndex + 1} · ${stops[legIndex].name}'
-                    : '${mode.label} · ${end!.name}',
-                style: TextStyle(
-                  color: night ? Colors.white70 : muted,
-                  fontSize: 12,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+            ),
+            IconButton(
+              color: night ? Colors.white : ink,
+              tooltip: voice ? 'Mute' : 'Unmute',
+              icon: Icon(voice ? Icons.volume_up : Icons.volume_off),
+              onPressed: () {
+                setState(() => voice = !voice);
+                GuidanceDevice.silence();
+                cues = VoiceCues();
+                if (p != null) announce(p);
+                save();
+              },
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                foregroundColor: Colors.white,
+                backgroundColor: const Color(0xffbc3232),
               ),
-            ],
-          ),
+              onPressed: stop,
+              child: const Text('End'),
+            ),
+          ],
         ),
-        IconButton(
-          color: night ? Colors.white : ink,
-          tooltip: voice ? 'Mute' : 'Unmute',
-          icon: Icon(voice ? Icons.volume_up : Icons.volume_off),
-          onPressed: () {
-            setState(() => voice = !voice);
-            GuidanceDevice.silence();
-            cues = VoiceCues();
-            if (p != null) announce(p);
-            save();
-          },
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xffbc3232),
-          ),
-          onPressed: stop,
-          child: const Text('End'),
-        ),
+        if (trip != null) TripProgress(routeDone, tripTotal),
       ],
     );
   }

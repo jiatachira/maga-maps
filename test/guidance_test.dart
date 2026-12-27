@@ -10,6 +10,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:maga/main.dart';
+import 'package:maga/trip_widgets.dart';
 import 'package:maga/comparison.dart';
 import 'package:maga/trips.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -45,7 +46,8 @@ void main() {
           .toList();
       final start = coordinates.first;
       final end = coordinates.last;
-      final segment = [start, end];
+      final turn = [start[0] + .00055, start[1] + .00083];
+      final segment = [start, turn, end];
       return http.Response(
         jsonEncode({
           'code': 'Ok',
@@ -58,10 +60,24 @@ void main() {
                 {
                   'steps': [
                     {
-                      'distance': 1100,
-                      'duration': 300,
-                      'geometry': {'coordinates': segment},
+                      'distance': 110,
+                      'duration': 30,
+                      'geometry': {
+                        'coordinates': [start, turn],
+                      },
                       'maneuver': {'type': 'depart'},
+                    },
+                    {
+                      'distance': 990,
+                      'duration': 270,
+                      'geometry': {
+                        'coordinates': [turn, end],
+                      },
+                      'maneuver': {
+                        'type': 'roundabout',
+                        'exit': 2,
+                        'modifier': 'right',
+                      },
                     },
                     {
                       'distance': 0,
@@ -134,6 +150,10 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('End'), findsOneWidget);
     expect(find.text('14'), findsOneWidget);
+    expect(find.byType(TripProgress), findsOneWidget);
+    expect(find.byKey(const ValueKey('next-turn-marker')), findsOneWidget);
+    expect(find.byIcon(Icons.roundabout_left), findsNWidgets(2));
+    expect(find.textContaining('take exit 2'), findsOneWidget);
     expect(find.text('km/h'), findsOneWidget);
     expect(find.textContaining('ETA'), findsOneWidget);
     expect(find.textContaining('FUEL SAVER'), findsOneWidget);
@@ -163,6 +183,18 @@ void main() {
     await tap(find.byTooltip('Mute'));
     expect(find.byTooltip('Unmute'), findsOneWidget);
     // A kilometre jump is ignored. A sustained real departure prompts a fresh route.
+    await send(6);
+    await t.pump(const Duration(milliseconds: 700));
+    expect(
+      t.widget<TripProgress>(find.byType(TripProgress)).done,
+      greaterThan(0),
+    );
+    expect(
+      t
+          .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+          .value,
+      greaterThan(0),
+    );
     await send(6, offset: 0.01);
     expect(requests, 1);
     for (int i = 7; i < 25; i++) {
@@ -180,6 +212,11 @@ void main() {
     expect(stream.hasListener, true);
     expect(calls.lastWhere((c) => c.method == 'awake').arguments, true);
     await tap(find.text('End'));
+    expect(find.text('Trip summary'), findsOneWidget);
+    expect(find.text('Stopped time'), findsOneWidget);
+    expect(find.text('Moving time'), findsOneWidget);
+    expect(find.text('Total time'), findsOneWidget);
+    await tap(find.text('Done'));
     expect(stream.hasListener, false);
     expect(calls.lastWhere((c) => c.method == 'awake').arguments, false);
     expect(find.byType(RouteCard), findsNWidgets(4));

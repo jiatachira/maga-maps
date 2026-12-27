@@ -54,6 +54,38 @@ http.Response ok(Json json) =>
     http.Response.bytes(utf8.encode(jsonEncode(json)), 200);
 void main() {
   test(
+    'Valhalla ramp, exit and keep directions match the manoeuvre codes',
+    () async {
+      final data = directions();
+      final List steps = data['trip']['legs'][0]['maneuvers'];
+      for (final code in [18, 19, 20, 21, 22, 23, 24, 25, 26]) {
+        steps.insert(steps.length - 1, {
+          ...steps.first as Map<String, Object>,
+          'type': code,
+          if (code == 26) 'roundabout_exit_count': 2,
+        });
+      }
+      final api = TripApi(MockClient((_) async => ok(data)));
+      final drive = (await api.routes(
+        fort,
+        campus,
+        mode: TravelMode.motorcycle,
+      )).first;
+      expect(drive.steps.skip(1).take(8).map((s) => s.modifier), [
+        'right',
+        'left',
+        'right',
+        'left',
+        'straight',
+        'right',
+        'left',
+        'straight',
+      ]);
+      expect(drive.steps[9].instruction, contains('left and take exit 2'));
+    },
+  );
+
+  test(
     'Motorcycle trips validate every stop, including the second leg',
     () async {
       const via = Place('Stop', LatLng(6.91, 79.88));

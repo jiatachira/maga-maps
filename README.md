@@ -152,7 +152,10 @@ Google-configured builds instead use the Maps traffic layer where available. Tap
 - **Smart Route** is the purple fourth card. It selects the lowest score among actual candidates. Each minute adds 30 points, each kilometre adds 25, each estimated litre adds 250, each turn adds 10 and each nearby mapped signal group adds 25. These are comparison weights only. They do not change the displayed travel time or fuel. Signal coverage is incomplete.
 - **Navigation settings → Avoid narrow roads** is off by default on the OpenStreetMap build. Enabling it recalculates through [Valhalla](https://valhalla.github.io/valhalla/api/route/api-reference/) with extra cost for service roads, low preference for living streets and tracks, and 2.2 metres of requested width clearance for cars. Bike expressway and toll checks stay active. Missing road data means a wide route cannot be guaranteed. Google builds omit this option.
 - **Digital speedometer** displays km/h during foreground navigation. In OpenStreetMap mode, it clears unreliable readings and readings older than five seconds. Google guidance uses its built-in speedometer where supported.
-- **Automatic night map** runs from 18:00 through 05:59 local time on the main map. It also darkens the OpenStreetMap navigation footer. Google guidance uses the SDK's automatic night mode.
+- **Theme** in Navigation settings offers Light, Dark, System default and Auto. Auto switches to dark mode from 18:00 through 05:59 local time. Google guidance uses the SDK's automatic night mode.
+- **Turn markers** show the next manoeuvre at the junction during OpenStreetMap guidance and preview. Roundabouts use the driving side for entry and preserve the supplied exit number. An arrow is a manoeuvre cue, not a lane assignment.
+- **Trip progress** compares distance along the selected route with the planned distance from the navigation start. Replanning includes distance recorded before the new route.
+- **Trip summary** opens after End or arrival during live OpenStreetMap guidance. Distance is estimated from GPS speeds, with readings below 0.55 m/s treated as stopped. Missing or unreliable readings, gaps over five seconds and time away from the app are excluded from the moving and stopped totals. The summary is only shown for the current trip and is not saved.
 
 ## Navigation and preview in 1.0.0
 

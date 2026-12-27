@@ -44,7 +44,9 @@ class LegStep {
     required this.modifier,
     required this.path,
     required this._instruction,
-  }) : exit = null;
+    this.exit,
+    this.drivingSide,
+  });
   final String? _instruction;
   LegStep(Json j)
     : _instruction = null,
@@ -54,21 +56,37 @@ class LegStep {
       type = j['maneuver']['type'],
       modifier = j['maneuver']['modifier'] ?? '',
       exit = j['maneuver']['exit'],
+      drivingSide = j['driving_side'],
       path = (j['geometry']['coordinates'] as List)
           .map((p) => coordinate(p))
           .toList();
   final double metres, seconds;
   final String road, type, modifier;
   final int? exit;
+  final String? drivingSide;
+  bool get entersLeft => drivingSide != 'right';
   final List<LatLng> path;
 
+  bool get circleEntry =>
+      const {'roundabout', 'rotary', 'roundabout turn'}.contains(type);
+  bool get circleExit => type == 'exit roundabout' || type == 'exit rotary';
+
   String get instruction {
+    // Entry direction is independent of which exit leads to the destination.
+    if (circleEntry) {
+      final entry = entersLeft
+          ? 'Enter the roundabout on the left'
+          : 'Enter the roundabout on the right';
+      if (exit != null && exit! > 0) {
+        return '$entry and take exit $exit${road.isEmpty ? "" : " onto $road"}';
+      }
+      if (_instruction != null) return '$entry. $_instruction';
+      return road.isEmpty ? entry : '$entry towards $road';
+    }
     if (_instruction != null) return _instruction;
     if (type == 'arrive') return 'Arrive at destination';
     final action = switch (type) {
       'depart' => 'Start',
-      'roundabout' || 'rotary' =>
-        exit == null ? 'Enter roundabout' : 'Take exit $exit at roundabout',
       'exit roundabout' || 'exit rotary' => 'Exit roundabout',
       'merge' => 'Merge $modifier',
       'fork' => 'Keep $modifier',
@@ -256,8 +274,8 @@ extension SmartRoute on Drive {
         (s) =>
             s.type != 'depart' &&
             s.type != 'arrive' &&
-            s.type != 'exit roundabout' &&
-            (s.type == 'roundabout' ||
+            !s.circleExit &&
+            (s.circleEntry ||
                 s.modifier.contains('left') ||
                 s.modifier.contains('right') ||
                 s.modifier == 'uturn'),
@@ -294,7 +312,7 @@ class TripApi {
   final Map<String, String>? googleHeaders;
   bool get google => googleHeaders != null;
   final http.Client client;
-  static const agent = 'MagaMaps/1.0 (lk.maga.maga)';
+  static const agent = 'MagaMaps/1.1 (lk.maga.maga)';
   static const searchHost = String.fromEnvironment(
     'SEARCH_HOST',
     defaultValue: 'photon.komoot.io',
