@@ -2,11 +2,15 @@ import 'package:geolocator/geolocator.dart';
 
 import 'motion.dart';
 
+import 'package:latlong2/latlong.dart';
+
 /// Integrate measured GPS speeds, independent of map snapping and replanning.
 /// A pause or long gap is unobserved time, never a presumed stop.
 class TripRecord {
   TripRecord(this.start);
   final DateTime start;
+  final trace = <LatLng>[];
+  LatLng? lastPoint;
   DateTime? _last;
   double? _speed;
   double metres = 0;
@@ -22,6 +26,10 @@ class TripRecord {
     final time = p.timestamp.isBefore(start) ? start : p.timestamp;
     final dt = _last == null ? null : time.difference(_last!);
     if (dt != null && dt <= Duration.zero) return;
+    lastPoint = pointOf(p);
+    if (trace.isEmpty || const Distance()(trace.last, lastPoint!) >= 15) {
+      trace.add(lastPoint!);
+    }
     final speed = kmh == null
         ? null
         : kmh == 0

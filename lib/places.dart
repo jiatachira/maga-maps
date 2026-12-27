@@ -60,6 +60,8 @@ enum Nearby {
   cafe('Cafés', 'amenity:cafe'),
   school('Schools', 'amenity:school'),
   bank('Banks', 'amenity:bank'),
+  repair('Repairs', 'shop:car_repair'),
+  toilets('Toilets', 'amenity:toilets'),
   parking('Parking', 'amenity:parking');
 
   const Nearby(this.label, this.tag);

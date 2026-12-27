@@ -14,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as g;
 
 import 'comparison.dart';
+import 'street_tiles.dart';
 import 'guidance.dart';
 import 'motion.dart';
 import 'panels.dart';
@@ -21,6 +22,11 @@ import 'trips.dart';
 import 'updates.dart';
 import 'signals.dart';
 import 'journey.dart';
+import 'garage.dart';
+import 'logbook.dart';
+import 'along.dart';
+import 'city_map.dart';
+import 'road_help.dart';
 import 'trip_record.dart';
 import 'trip_widgets.dart';
 
@@ -33,6 +39,7 @@ Future<void> main() async {
   final headers = config?['maps'] == true
       ? Map<String, String>.from(config!['headers'] as Map)
       : null;
+  if (headers == null) await loadStreetStyle();
   runApp(Maga(googleHeaders: headers));
 }
 
@@ -163,6 +170,255 @@ class Planner extends StatefulWidget {
 
 class _PlannerState extends State<Planner>
     with WidgetsBindingObserver, TickerProviderStateMixin {
+  late final book = Journal(storage);
+  List<Profile> profiles = [];
+  String? profileId;
+  Profile? get profile =>
+      profiles.where((p) => p.id == profileId && p.bike == isBike).firstOrNull;
+  bool speedAlerts = true;
+  bool saveHistory = true;
+  bool show3d = false;
+  bool addingDetour = false;
+  int? limit;
+  LatLng? speedArea;
+  List speedWays = [];
+  DateTime? lastSpeedQuery;
+  SpeedAlerts speedGuard = SpeedAlerts();
+  void roadSpeed(Progress match) {
+    if (!widget.tiles ||
+        preview ||
+        match.offRoute ||
+        match.gap > 12 ||
+        !foreground) {
+      limit = null;
+      return;
+    }
+    final point = match.snapped;
+    limit = mappedLimit(speedWays, point, match.heading);
+    final now = clock.now();
+    if (speedAlerts && speedGuard.check(limit, speed, now) && voice) {
+      GuidanceDevice.say('Slow down. Mapped limit $limit kilometres per hour.');
+    }
+    if (speedArea != null && metresBetween(speedArea!, point) < 750) return;
+    if (lastSpeedQuery != null &&
+        now.difference(lastSpeedQuery!).inSeconds < 45) {
+      return;
+    }
+    lastSpeedQuery = now;
+    final current = trip;
+    api
+        .limits(point)
+        .then((ways) {
+          if (!mounted ||
+              !foreground ||
+              current != trip ||
+              !navigating ||
+              preview) {
+            return;
+          }
+          speedArea = point;
+          speedWays = ways;
+          final p = progress;
+          if (p != null && p.gap <= 12) {
+            setState(() => limit = mappedLimit(ways, p.snapped, p.heading));
+          }
+        })
+        .catchError((Object _) {
+          /* No sign if map data is unavailable. */
+        });
+  }
+
+  void exploreCity() {
+    final at = centre;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (ctx) => Scaffold(
+          appBar: AppBar(title: const Text('Explore in 3D')),
+          body: CityMap(
+            point: at,
+            route: null,
+            bearing: 0,
+            zoom: 17,
+            speed: 0,
+            follow: false,
+            dark: night,
+            fail: () {
+              if (ctx.mounted && ModalRoute.of(ctx)?.isCurrent == true) {
+                Navigator.pop(ctx);
+                notice('3D map unavailable.');
+              }
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget layeredMap() {
+    if (api.google) return mapView();
+    final useVector =
+        show3d && navigating && widget.tiles && vehiclePoint != null;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Offstage(offstage: useVector, child: mapView()),
+        if (useVector)
+          CityMap(
+            key: ValueKey((drive, night)),
+            point: vehiclePoint!,
+            route: drive,
+            bearing: headingUp ? heading : 0,
+            heading: heading,
+            zoom: cameraZoom,
+            speed: preview ? 45 : speed ?? 0,
+            follow: follow,
+            dark: night,
+            next: progress?.next.path.firstOrNull,
+            fail: () {
+              if (mounted) {
+                setState(() => show3d = false);
+                notice('3D map unavailable. Switched to 2D.');
+              }
+            },
+          ),
+      ],
+    );
+  }
+
+  List<Place> tripStops = [];
+  Future<void> garage() async {
+    final value = await Navigator.push<(List<Profile>, String?)>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Garage(
+          profiles,
+          profileId,
+          Profile('', '', isBike, 'Petrol 92', isBike ? 12 : 40, 0, vehicle),
+        ),
+      ),
+    );
+    if (!mounted || value == null) return;
+    final old = travel;
+    setState(() {
+      profiles = value.$1;
+      profileId = value.$2;
+      final chosen = profiles.where((p) => p.id == profileId).firstOrNull;
+      if (chosen != null) {
+        travel = chosen.bike ? TravelMode.motorcycle : TravelMode.car;
+      }
+      if (old != travel) {
+        resetRoutes();
+      } else if (routes.isNotEmpty) {
+        comparison = Comparison(routes, vehicle);
+        chosenRoad = null;
+      }
+    });
+    save();
+    if (old != travel && start != null && end != null) await plan();
+  }
+
+  Future<void> parking([LatLng? point]) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ParkingPage(book, () => position(), point: point),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> history() async {
+    final t = await Navigator.push<TripLog>(
+      context,
+      MaterialPageRoute(builder: (_) => HistoryPage(book)),
+    );
+    if (!mounted || t == null) return;
+    final here = await position();
+    if (!mounted || here == null) return;
+    setState(() {
+      resetRoutes();
+      travel = t.bike ? TravelMode.motorcycle : TravelMode.car;
+      start = Place('My location', here);
+      end = t.end;
+      stops
+        ..clear()
+        ..addAll(t.stops);
+    });
+    await plan();
+  }
+
+  Future<void> alongRoad() async {
+    if (rerouting || starting || preview || routes.isEmpty) return;
+    final selected = drive;
+    final road = journey ?? Journey(selected);
+    final here = progress ?? selected.matchLeg(selected.path.first, 0);
+    if (here.offRoute) {
+      notice('Wait for a route before adding a stop.');
+      return;
+    }
+    final live = navigating;
+    final place = await Navigator.push<Place>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AlongPage(
+          api,
+          road,
+          live ? travelled : 0,
+          end!,
+          stops.skip(legIndex).toList(),
+          travel,
+          avoidNarrow,
+          mode,
+          vehicle,
+          here,
+        ),
+      ),
+    );
+    if (place == null ||
+        !mounted ||
+        routes.isEmpty ||
+        selected != drive ||
+        live != navigating) {
+      return;
+    }
+    if (live) {
+      if (gps != null) await replan(gps!, extra: place);
+    } else {
+      stops.insert(0, place);
+      await plan(preference: mode);
+    }
+  }
+
+  Widget toolsMenu() => PopupMenuButton<String>(
+    tooltip: 'Trip tools',
+    icon: const Icon(Icons.apps_rounded),
+    onSelected: (item) {
+      if (item == 'city') exploreCity();
+      if (item == 'garage') garage();
+      if (item == 'history') history();
+      if (item == 'parking') parking();
+    },
+    itemBuilder: (_) => [
+      for (final row in [
+        if (!api.google) ('city', Icons.location_city, 'Explore in 3D'),
+        ('garage', Icons.directions_car, profile?.name ?? 'My vehicles'),
+        ('history', Icons.history, 'Trip history'),
+        ('parking', Icons.local_parking, 'Find my vehicle'),
+      ])
+        PopupMenuItem(
+          value: row.$1,
+          child: Row(
+            children: [
+              Icon(row.$2),
+              const SizedBox(width: 12),
+              Flexible(child: Text(row.$3)),
+            ],
+          ),
+        ),
+    ],
+  );
+
   final stops = <Place>[];
   int legIndex = 0;
   bool addingStop = false, preview = false, headingUp = true;
@@ -506,7 +762,7 @@ class _PlannerState extends State<Planner>
   Vehicle carMileage = const Vehicle();
   Vehicle bikeMileage = const Vehicle(kmpl: 35, idle: 0.2);
   bool get isBike => travel == TravelMode.motorcycle;
-  Vehicle get vehicle => isBike ? bikeMileage : carMileage;
+  Vehicle get vehicle => profile?.engine ?? (isBike ? bikeMileage : carMileage);
   bool restoring = true;
   List<Drive> routes = [];
   int generation = 0;
@@ -529,7 +785,34 @@ class _PlannerState extends State<Planner>
   String? error;
   StreamSubscription<Position>? stream;
   Progress? progress;
-  Drive get drive => comparison!.winners[mode]!.drive;
+  final roadHits = ValueNotifier<LayerHitResult<Object>?>(null);
+  RoadLine? chosenRoad;
+  RoadLine get activeRoad => chosenRoad ?? comparison!.winners[mode]!;
+  Drive get drive => activeRoad.drive;
+  String get routeName => chosenRoad?.name ?? mode.label;
+
+  void pickRoad(RoadLine line, {Preference? category, bool fitMap = false}) {
+    if (starting || navigating || comparison?.lines.contains(line) != true) {
+      return;
+    }
+    setState(() {
+      chosenRoad = line.categories.isEmpty ? line : null;
+      mode =
+          category ??
+          (line.categories.contains(Preference.smart)
+              ? Preference.smart
+              : line.categories.firstOrNull ?? Preference.smart);
+      held = false;
+      motion.reset();
+    });
+    track();
+    if (fitMap) {
+      WidgetsBinding.instance.endOfFrame.then((_) {
+        if (mounted) fit();
+      });
+    }
+  }
+
   bool get bookmarked => saved.any((p) => p.point == end?.point);
 
   @override
@@ -548,6 +831,7 @@ class _PlannerState extends State<Planner>
 
   Future<void> loadSettings() async {
     try {
+      await book.read();
       final data = await storage.getString('prefs');
       if (!mounted || data == null) return;
       final Json j = jsonDecode(data);
@@ -561,6 +845,10 @@ class _PlannerState extends State<Planner>
       );
       final places = [for (final p in j['saved']) Place.fromJson(p)];
       setState(() {
+        profileId = j['profile'];
+        profiles = [for (final row in j['garage'] ?? []) Profile.read(row)];
+        speedAlerts = j['speedAlerts'] != false;
+        saveHistory = j['saveHistory'] != false;
         carMileage = vehicle;
         bikeMileage = Vehicle(
           kmpl: value('bikeKmpl', value('bikeCity', 35)),
@@ -607,7 +895,11 @@ class _PlannerState extends State<Planner>
           'autoStart': autoStart,
           'voice': voice,
           'theme': appearance.name,
-          'price': vehicle.price,
+          'price': carMileage.price,
+          'profile': profileId,
+          'garage': profiles.map((p) => p.toJson()).toList(),
+          'saveHistory': saveHistory,
+          'speedAlerts': speedAlerts,
           'saved': saved.map((p) => p.toJson()).toList(),
         }),
       );
@@ -633,6 +925,7 @@ class _PlannerState extends State<Planner>
     playback.dispose();
     nightTimer?.cancel();
     updates.dispose();
+    roadHits.dispose();
     refreshTiles.close();
     api.client.close();
     map.dispose();
@@ -678,6 +971,7 @@ class _PlannerState extends State<Planner>
     generation++;
     routes = [];
     comparison = null;
+    chosenRoad = null;
     mode = Preference.smart;
     loading = false;
     error = null;
@@ -987,6 +1281,7 @@ class _PlannerState extends State<Planner>
   void haltTracking() {
     trip?.breakTracking();
     readSpeed(null);
+    limit = null;
     trackingEpoch++;
     stream?.cancel();
     stream = null;
@@ -1031,8 +1326,8 @@ class _PlannerState extends State<Planner>
     stream = source.listen(
       (p) {
         if (!mounted || epoch != trackingEpoch || !foreground) return;
-        if (ModalRoute.of(context)?.isCurrent != true ||
-            (!navigating && !watchAuto)) {
+        if (!navigating &&
+            (ModalRoute.of(context)?.isCurrent != true || !watchAuto)) {
           motion.reset();
           return;
         }
@@ -1132,6 +1427,7 @@ class _PlannerState extends State<Planner>
       setState(() {
         final initial = fix ?? startFix;
         trip = TripRecord(clock.now());
+        tripStops = List.of(stops);
         if (initial != null) trip!.record(initial);
         tripTotal = match.left;
         routeDone = 0;
@@ -1144,6 +1440,7 @@ class _PlannerState extends State<Planner>
       });
       GuidanceDevice.awake(true);
       announce(match);
+      roadSpeed(match);
       cameraFrame();
       track();
     } catch (_) {
@@ -1222,7 +1519,7 @@ class _PlannerState extends State<Planner>
       if (voice) GuidanceDevice.say(message);
       return;
     }
-    if (!match.offRoute && rerouting) {
+    if (!match.offRoute && rerouting && !addingDetour) {
       rerouteEpoch++;
       setState(() => rerouting = false);
     }
@@ -1230,9 +1527,10 @@ class _PlannerState extends State<Planner>
       replan(actual);
     }
     if (!reachedStop) announce(match);
+    roadSpeed(match);
   }
 
-  Future<void> replan(LatLng point) async {
+  Future<void> replan(LatLng point, {Place? extra}) async {
     final epoch = ++rerouteEpoch;
     final id = generation;
     bool valid() =>
@@ -1241,16 +1539,18 @@ class _PlannerState extends State<Planner>
         navigating &&
         id == generation &&
         epoch == rerouteEpoch;
+    addingDetour = extra != null;
     setState(() => rerouting = true);
     GuidanceDevice.silence();
     if (voice) GuidanceDevice.say('Rerouting.');
     try {
       final origin = Place('My location', point);
-      final pendingStops = stops.skip(legIndex).toList();
+      final pendingStops = [?extra, ...stops.skip(legIndex)];
       final candidates = await api.routes(
         origin,
         end!,
         stops: pendingStops,
+        explore: false,
         mode: travel,
         avoidNarrow: avoidNarrow,
       );
@@ -1263,6 +1563,9 @@ class _PlannerState extends State<Planner>
       }
       setState(() {
         start = origin;
+        if (extra != null) {
+          tripStops.insert(tripStops.length - (stops.length - legIndex), extra);
+        }
         stops
           ..clear()
           ..addAll(pendingStops);
@@ -1271,6 +1574,7 @@ class _PlannerState extends State<Planner>
         tripTotal = routeDone + match.left;
         routes = candidates;
         comparison = next;
+        chosenRoad = null;
         progress = match;
         gps = match.snapped;
         cues = VoiceCues();
@@ -1280,7 +1584,11 @@ class _PlannerState extends State<Planner>
       announce(match);
     } catch (_) {
       if (valid()) {
-        notice('Rerouting unavailable. Retrying when GPS and network allow.');
+        notice(
+          extra == null
+              ? 'Rerouting unavailable. Retrying when GPS and network allow.'
+              : 'Could not add this stop. Keeping the current route.',
+        );
       }
     } finally {
       if (valid()) setState(() => rerouting = false);
@@ -1288,6 +1596,9 @@ class _PlannerState extends State<Planner>
   }
 
   void stop() {
+    limit = null;
+    speedGuard = SpeedAlerts();
+    show3d = false;
     final completed = trip;
     trip = null;
     final finished = clock.now();
@@ -1310,11 +1621,54 @@ class _PlannerState extends State<Planner>
       progress = null;
     });
     if (completed != null) {
+      // If arrival happens while browsing stops, close only our own pages.
+      final plannerRoute = ModalRoute.of(context);
+      if (plannerRoute != null && !plannerRoute.isCurrent) {
+        Navigator.of(context).popUntil((route) => route == plannerRoute);
+      }
+      final destination = end!;
+      final last = completed.lastPoint;
+      if (last != null && completed.trace.last != last) {
+        completed.trace.add(last);
+      }
+      final entry = TripLog.capture(
+        completed,
+        finished,
+        destination,
+        tripStops,
+        isBike,
+        profile?.name ?? (isBike ? 'Bike' : 'Car'),
+        vehicle,
+      );
+      if (saveHistory) {
+        book.trips.insert(0, entry);
+        book.write().catchError((Object _) {
+          if (mounted) notice('Could not save this trip.');
+        });
+      }
+      final used = profile;
+      if (used != null) {
+        profiles[profiles.indexOf(used)] = used.update(
+          used.engine,
+          (used.left - (entry.data['fuel'] as double)).clamp(0.0, used.tank),
+        );
+        save();
+      }
       showModalBottomSheet<void>(
         context: context,
         showDragHandle: true,
         isScrollControlled: true,
-        builder: (_) => TripSummary(completed, finished, end!.name),
+        builder: (ctx) => TripSummary(
+          completed,
+          finished,
+          destination.name,
+          park: last == null
+              ? null
+              : () {
+                  Navigator.pop(ctx);
+                  parking(last);
+                },
+        ),
       );
     }
     WidgetsBinding.instance.endOfFrame.then((_) {
@@ -1325,6 +1679,7 @@ class _PlannerState extends State<Planner>
   Future<void> navigationSettings() async {
     motion.reset();
     bool auto = autoStart, sound = voice, narrow = avoidNarrow;
+    var alerts = speedAlerts, historyOn = saveHistory;
     var themeChoice = appearance;
     final options = await showModalBottomSheet<(bool, bool, bool, Appearance)>(
       context: context,
@@ -1365,6 +1720,22 @@ class _PlannerState extends State<Planner>
                       value: narrow,
                       onChanged: (value) => update(() => narrow = value),
                     ),
+                  SwitchListTile(
+                    title: const Text('Speed warnings'),
+                    subtitle: const Text(
+                      'Use mapped limits when available. Follow road signs.',
+                    ),
+                    value: alerts,
+                    onChanged: (v) => update(() => alerts = v),
+                  ),
+                  SwitchListTile(
+                    title: const Text('Save trip history'),
+                    subtitle: const Text(
+                      'Record trips on this device. Delete entries in Trip history.',
+                    ),
+                    value: historyOn,
+                    onChanged: (v) => update(() => historyOn = v),
+                  ),
                   DropdownButtonFormField<Appearance>(
                     initialValue: themeChoice,
                     decoration: const InputDecoration(labelText: 'Theme'),
@@ -1431,6 +1802,8 @@ class _PlannerState extends State<Planner>
       avoidNarrow = options.$3;
       autoStart = enable;
       voice = options.$2;
+      speedAlerts = alerts;
+      saveHistory = historyOn;
       appearance = options.$4;
       held = false;
     });
@@ -1454,14 +1827,32 @@ class _PlannerState extends State<Planner>
     );
     if (!mounted || v == null) return;
     setState(() {
-      if (isBike) {
+      if (profile != null) {
+        profiles[profiles.indexOf(profile!)] = profile!.update(v);
+      } else if (isBike) {
         bikeMileage = v;
         carMileage = carMileage.withPrice(v.price);
       } else {
         carMileage = v;
         bikeMileage = bikeMileage.withPrice(v.price);
       }
-      if (routes.isNotEmpty) comparison = Comparison(routes, vehicle);
+      if (routes.isNotEmpty) {
+        final chosen = chosenRoad?.drive;
+        comparison = Comparison(routes, vehicle);
+        chosenRoad = null;
+        if (chosen != null) {
+          final line = comparison!.lines
+              .where((l) => l.drive == chosen)
+              .firstOrNull;
+          if (line != null) {
+            if (line.categories.isEmpty) {
+              chosenRoad = line;
+            } else {
+              mode = line.categories.first;
+            }
+          }
+        }
+      }
     });
     fit();
     save();
@@ -1527,7 +1918,7 @@ class _PlannerState extends State<Planner>
                           explored = true;
                           if (navigating) freeCamera();
                         },
-                        child: mapView(),
+                        child: layeredMap(),
                       ),
                     ),
                     SafeArea(
@@ -1557,44 +1948,9 @@ class _PlannerState extends State<Planner>
                       Positioned(
                         bottom: 30,
                         left: 14,
-                        child: Semantics(
-                          label: speed == null
-                              ? 'Speed unavailable'
-                              : '$speed kilometres per hour',
-                          excludeSemantics: true,
-                          child: Material(
-                            color: night ? ink : Colors.white,
-                            elevation: 5,
-                            shape: const CircleBorder(),
-                            child: SizedBox.square(
-                              dimension: 70,
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Text(
-                                    speed?.toString() ?? '–',
-                                    style: TextStyle(
-                                      fontSize: 25,
-                                      height: 1.05,
-                                      fontWeight: FontWeight.w800,
-                                      color: night ? Colors.white : ink,
-                                    ),
-                                  ),
-                                  Text(
-                                    'km/h',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: night ? Colors.white70 : muted,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
+                        child: SpeedBadge(speed, limit, speedAlerts),
                       ),
-                    if (!api.google)
+                    if (!api.google && !show3d)
                       Positioned(
                         left: 6,
                         bottom: 4,
@@ -1647,7 +2003,13 @@ class _PlannerState extends State<Planner>
                   top: false,
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxHeight: height * (routes.isNotEmpty ? 0.53 : 0.45),
+                      maxHeight:
+                          height *
+                          (routes.isEmpty
+                              ? 0.45
+                              : height < 640
+                              ? 0.59
+                              : 0.53),
                     ),
                     child: SingleChildScrollView(
                       key: ValueKey((
@@ -1726,7 +2088,13 @@ class _PlannerState extends State<Planner>
           mapToolbarEnabled: false,
           zoomControlsEnabled: false,
           myLocationButtonEnabled: false,
-          polylines: comparison?.polylines(mode) ?? {},
+          polylines:
+              comparison?.polylines(
+                mode,
+                chosen: chosenRoad,
+                onSelect: pickRoad,
+              ) ??
+              {},
           markers: {
             if (start != null && !navigating)
               marker('start', start!.point, g.BitmapDescriptor.hueAzure),
@@ -1750,8 +2118,8 @@ class _PlannerState extends State<Planner>
     final next = progress?.next;
     final split = navigating && travelled > 0 ? journey?.at(travelled) : null;
     final display = navigating
-        ? [comparison!.winners[mode]!]
-        : comparison?.ordered(mode) ?? <RoadLine>[];
+        ? [activeRoad]
+        : comparison?.ordered(mode, chosenRoad) ?? <RoadLine>[];
     return FlutterMap(
       mapController: map,
       options: MapOptions(
@@ -1765,6 +2133,10 @@ class _PlannerState extends State<Planner>
         interactionOptions: const InteractionOptions(
           flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
         ),
+        onTap: (_, _) {
+          final hit = roadHits.value?.hitValues.firstOrNull;
+          if (hit is RoadLine && !navigating && picking == null) pickRoad(hit);
+        },
         onLongPress: (_, p) {
           if (!navigating && picking == null) select(Place.pin(p), false);
         },
@@ -1776,7 +2148,8 @@ class _PlannerState extends State<Planner>
       children: [
         if (widget.tiles)
           TileLayer(
-            tileBuilder: night ? darkModeTileBuilder : null,
+            tileDisplay: const TileDisplay.instantaneous(),
+            tileBuilder: streetTile,
             urlTemplate: TripApi.tiles,
             maxNativeZoom: 19,
             userAgentPackageName: 'lk.maga.maga',
@@ -1820,16 +2193,19 @@ class _PlannerState extends State<Planner>
             ],
           ),
         if (display.isNotEmpty && !(preview && playback.value >= 1))
-          PolylineLayer(
+          PolylineLayer<Object>(
+            hitNotifier: navigating ? null : roadHits,
+            minimumHitbox: 13,
             polylines: [
               for (final r in display)
-                Polyline(
+                Polyline<Object>(
+                  hitValue: r,
                   points: split != null
                       ? [split.point, ...journey!.points.skip(split.edge)]
                       : r.drive.path,
-                  strokeWidth: r.selected(mode) ? 8 : 4,
-                  color: r.color(mode),
-                  borderStrokeWidth: r.selected(mode) ? 1.5 : 0,
+                  strokeWidth: r.selected(mode, chosenRoad) ? 8 : 4,
+                  color: r.color(mode, chosenRoad),
+                  borderStrokeWidth: r.selected(mode, chosenRoad) ? 1.5 : 0,
                   borderColor: Colors.white,
                 ),
             ],
@@ -1957,7 +2333,7 @@ class _PlannerState extends State<Planner>
                               Icons.navigation_rounded,
                               key: const ValueKey('vehicle-heading'),
                               size: 33,
-                              color: mode.color,
+                              color: chosenRoad?.accent ?? mode.color,
                             ),
                           ],
                         ),
@@ -2010,6 +2386,19 @@ class _PlannerState extends State<Planner>
         const SizedBox(height: 10),
       ],
       if (navigating) ...[
+        if (widget.tiles) ...[
+          floating(
+            TextButton(
+              onPressed: () {
+                setState(() => show3d = !show3d);
+                restoreCamera();
+              },
+              child: Text(show3d ? '2D' : '3D'),
+            ),
+            radius: 16,
+          ),
+          const SizedBox(height: 8),
+        ],
         floating(
           IconButton(
             tooltip: headingUp ? 'North up' : 'Heading up',
@@ -2244,12 +2633,19 @@ class _PlannerState extends State<Planner>
                                   color: m == travel ? Colors.white : null,
                                   size: 21,
                                 ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  m == TravelMode.car ? 'Car' : 'Bike',
-                                  style: TextStyle(
-                                    color: m == travel ? Colors.white : null,
-                                    fontWeight: FontWeight.w700,
+                                const SizedBox(width: 3),
+                                Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      m == TravelMode.car ? 'Car' : 'Bike',
+                                      style: TextStyle(
+                                        color: m == travel
+                                            ? Colors.white
+                                            : null,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ],
@@ -2266,6 +2662,7 @@ class _PlannerState extends State<Planner>
       ),
       const SizedBox(width: 10),
       fuelButton(),
+      toolsMenu(),
       IconButton(
         tooltip: 'Navigation settings',
         onPressed: starting ? null : navigationSettings,
@@ -2295,6 +2692,14 @@ class _PlannerState extends State<Planner>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         vehicleBar(),
+        if (profile != null)
+          TextButton.icon(
+            onPressed: garage,
+            icon: const Icon(Icons.speed),
+            label: Text(
+              '${profile!.name} · ~${profile!.range.round()} km left',
+            ),
+          ),
         const SizedBox(height: 10),
         if (!api.google && home)
           const Text(
@@ -2423,7 +2828,7 @@ class _PlannerState extends State<Planner>
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
           children: [
-            Text('${mode.label} · Traffic lights', style: title),
+            Text('$routeName · Traffic lights', style: title),
             const SizedBox(height: 8),
             const Text(
               'Mapped lights within 15 m of this route. Nearby stop lines are grouped. A light may belong to another road, and some junctions may be missing. No live light status or congestion data.',
@@ -2508,29 +2913,21 @@ class _PlannerState extends State<Planner>
 
   Widget compare() {
     final result = comparison!;
+    final compact = MediaQuery.sizeOf(context).height < 640;
     Widget card(Preference category) => RouteCard(
       key: ValueKey(category),
       category: category,
-      selected: mode == category,
+      selected: chosenRoad == null && mode == category,
       drive: result.winners[category]!.drive,
       vehicle: vehicle,
-      onTap: () {
-        if (starting) return;
-        setState(() {
-          mode = category;
-          held = false;
-          motion.reset();
-        });
-        track();
-        WidgetsBinding.instance.endOfFrame.then((_) {
-          if (mounted) fit();
-        });
-      },
+      onTap: () =>
+          pickRoad(result.winners[category]!, category: category, fitMap: true),
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        vehicleBar(),
+        if (!compact) ...[vehicleBar(), const SizedBox(height: 8)],
+        RoadPicker(result.lines, activeRoad, pickRoad),
         const SizedBox(height: 8),
         for (final pair in const [
           [Preference.smart, Preference.quick],
@@ -2548,8 +2945,14 @@ class _PlannerState extends State<Planner>
           ),
           const SizedBox(height: 6),
         ],
+        if (compact) vehicleBar(),
         if (!api.google) ...[
           if (stops.isNotEmpty) stopList(),
+          OutlinedButton.icon(
+            onPressed: starting ? null : alongRoad,
+            icon: const Icon(Icons.local_gas_station),
+            label: const Text('Along your route'),
+          ),
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             children: [
@@ -2581,7 +2984,12 @@ class _PlannerState extends State<Planner>
               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
             ),
         const SizedBox(height: 6),
-        if (mode == Preference.smart)
+        if (chosenRoad != null)
+          Text(
+            '${activeRoad.name} · ${drive.fuel(vehicle).toStringAsFixed(2)} L · LKR ${(drive.fuel(vehicle) * vehicle.price).round()}',
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          )
+        else if (mode == Preference.smart)
           Text(
             'Smart balances time, distance and fuel with ${drive.turns} turns and ${routeSignals.forPath(drive.path).length} mapped lights.',
             style: const TextStyle(fontSize: 13),
@@ -2667,21 +3075,38 @@ class _PlannerState extends State<Planner>
               : 'Destination reached')
         : 'In ${distanceLabel(p.toTurn)}';
     return Material(
-      color: ink,
-      borderRadius: BorderRadius.circular(20),
+      color: night ? const Color(0xff162744) : const Color(0xff113957),
+      elevation: 7,
+      shadowColor: Colors.black38,
+      borderRadius: BorderRadius.circular(24),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
-            Icon(
-              p == null || p.offRoute
-                  ? Icons.gps_off
-                  : p.arrived
-                  ? Icons.flag
-                  : turnIcon(p.next),
-              color: Colors.white,
-              size: 35,
-            ),
+            if (p != null && !p.offRoute && !p.arrived && p.next.circleEntry)
+              SizedBox.square(
+                dimension: 62,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    CustomPaint(
+                      size: const Size.square(62),
+                      painter: CircleGuide(drive, p.next),
+                    ),
+                    Icon(turnIcon(p.next), size: 18, color: Colors.white),
+                  ],
+                ),
+              )
+            else
+              Icon(
+                p == null || p.offRoute
+                    ? Icons.gps_off
+                    : p.arrived
+                    ? Icons.flag
+                    : turnIcon(p.next),
+                color: Colors.white,
+                size: 35,
+              ),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
@@ -2698,6 +3123,7 @@ class _PlannerState extends State<Planner>
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: Colors.white, fontSize: 16),
                     ),
+                  if (p != null) RoadHelp(p, drive),
                 ],
               ),
             ),
@@ -2724,7 +3150,7 @@ class _PlannerState extends State<Planner>
                         ? 'Finding GPS…'
                         : p.offRoute
                         ? (rerouting ? 'Rerouting…' : 'Checking route…')
-                        : '${(p.left / 1000).toStringAsFixed(1)} km · ETA ${eta(p.seconds)}',
+                        : '${(p.left / 1000).toStringAsFixed(1)} km · ${durationLabel(p.seconds)} · ETA ${eta(p.seconds)}',
                     style: title.copyWith(
                       fontSize: 17,
                       color: night ? Colors.white : ink,
@@ -2733,7 +3159,7 @@ class _PlannerState extends State<Planner>
                   Text(
                     legIndex < stops.length
                         ? 'Stop ${legIndex + 1} · ${stops[legIndex].name}'
-                        : '${mode.label} · ${end!.name}',
+                        : '$routeName · ${end!.name}',
                     style: TextStyle(
                       color: night ? Colors.white70 : muted,
                       fontSize: 12,
@@ -2743,6 +3169,11 @@ class _PlannerState extends State<Planner>
                   ),
                 ],
               ),
+            ),
+            IconButton(
+              tooltip: 'Along your route',
+              onPressed: rerouting ? null : alongRoad,
+              icon: const Icon(Icons.add_location_alt_outlined),
             ),
             IconButton(
               color: night ? Colors.white : ink,

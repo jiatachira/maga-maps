@@ -288,6 +288,146 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Roads without category wins are selectable by card or line and keep their own steps',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(390, 844);
+      addTearDown(t.view.reset);
+      Json detour(String name, List<double> via) {
+        final r = route(12000, 1800);
+        r['geometry']['coordinates'][1] = via;
+        final step = r['legs'][0]['steps'][0];
+        step['geometry']['coordinates'][1] = via;
+        step['name'] = name;
+        return r;
+      }
+
+      final first = route(10000, 600);
+      final client = MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'code': 'Ok',
+            'routes': [
+              first,
+              first,
+              detour('Hill Road', [79.838, 6.931]),
+              detour('Park Lane', [79.857, 6.926]),
+            ],
+          }),
+          200,
+        ),
+      );
+      await t.pumpWidget(Maga(tiles: false, client: client));
+      await t.pumpAndSettle();
+      Future<void> tap(Finder f) async {
+        await t.ensureVisible(f.first);
+        await t.tap(f.first);
+        await t.pumpAndSettle();
+      }
+
+      for (final name in [
+        'Directions',
+        'Fort Railway Station',
+        'Choose another start',
+        'Galle Face Green',
+      ]) {
+        await tap(find.text(name));
+      }
+      RoadLine current() =>
+          t.widget<RoadPicker>(find.byType(RoadPicker)).active;
+      expect(find.text('3 routes  ·  Via Lake Road'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('road-3')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(
+        t.widget<PolylineLayer>(find.byType(PolylineLayer)).polylines,
+        hasLength(3),
+      );
+      await tap(find.text('Hill Road'));
+      expect(current().via, 'Hill Road');
+      expect(
+        t
+            .widgetList<RouteCard>(find.byType(RouteCard))
+            .where((c) => c.selected),
+        isEmpty,
+      );
+      final camera = t
+          .widget<FlutterMap>(find.byType(FlutterMap))
+          .mapController!
+          .camera;
+      final pos = camera.latLngToScreenOffset(const LatLng(6.926, 79.857));
+      await t.tapAt(t.getTopLeft(find.byType(FlutterMap)) + pos);
+      // flutter_map waits for a possible double tap before dispatching onTap.
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pumpAndSettle();
+      expect(current().via, 'Park Lane');
+      final selected = t
+          .widget<PolylineLayer>(find.byType(PolylineLayer))
+          .polylines
+          .last;
+      expect(selected.points, current().drive.path);
+      expect(selected.color.a, 1);
+      await tap(find.text('Steps'));
+      expect(find.text('Start onto Park Lane'), findsOneWidget);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      final preview = find.text('Preview');
+      await t.ensureVisible(preview);
+      await t.tap(preview);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      expect(
+        t
+            .widgetList<PolylineLayer>(find.byType(PolylineLayer))
+            .last
+            .polylines
+            .single
+            .points,
+        contains(const LatLng(6.926, 79.857)),
+      );
+      await t.tap(find.text('Exit'));
+      await t.pumpAndSettle();
+      expect(current().via, 'Park Lane');
+      await tap(find.text('FASTEST'));
+      expect(current().via, 'Lake Road');
+    },
+  );
+
+  test(
+    'A secondary provider failure keeps the original route on long drives',
+    () async {
+      final calls = <Uri>[];
+      final client = MockClient((req) async {
+        calls.add(req.url);
+        if (req.url.host == TripApi.directionsHost) {
+          return http.Response('', 503);
+        }
+        return http.Response(
+          jsonEncode({
+            'code': 'Ok',
+            'routes': [route(10000, 800)],
+          }),
+          200,
+        );
+      });
+      final api = TripApi(client);
+      const a = Place('Colombo', LatLng(6.92496, 79.84446));
+      const b = Place('Kalutara', LatLng(6.5831, 79.9593));
+      final result = await api.routes(a, b);
+      expect(result.single.metres, 10000);
+      expect(calls.map((u) => u.host), [
+        TripApi.routeHost,
+        TripApi.directionsHost,
+      ]);
+      calls.clear();
+      await api.routes(a, b, explore: false);
+      expect(calls.single.host, TripApi.routeHost);
+      expect(Comparison(result, const Vehicle()).lines, hasLength(1));
+    },
+  );
+
   test('Distance consumption and nonnegative traffic delay', () {
     const v = Vehicle(kmpl: 10, idle: 1.2);
     expect(v.litres(10000, 5400, 3600), closeTo(1.6, 1e-9));

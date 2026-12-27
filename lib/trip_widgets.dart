@@ -3,7 +3,14 @@ import 'package:flutter/material.dart';
 import 'trip_record.dart';
 
 class TripSummary extends StatelessWidget {
-  const TripSummary(this.trip, this.finished, this.destination, {super.key});
+  const TripSummary(
+    this.trip,
+    this.finished,
+    this.destination, {
+    this.park,
+    super.key,
+  });
+  final VoidCallback? park;
   final TripRecord trip;
   final DateTime finished;
   final String destination;
@@ -72,6 +79,12 @@ class TripSummary extends StatelessWidget {
               'Distance and stops are estimated from GPS while navigation is open.',
             ),
             const SizedBox(height: 16),
+            if (park != null)
+              OutlinedButton.icon(
+                onPressed: park,
+                icon: const Icon(Icons.local_parking),
+                label: const Text("Remember parking"),
+              ),
             FilledButton(
               onPressed: () => Navigator.pop(context),
               child: const Text('Done'),

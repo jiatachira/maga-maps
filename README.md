@@ -6,6 +6,14 @@ For GPS, turn on Android Location and give Maga Maps precise location access whi
 
 Choose a destination to plan from your recent location. Tap the start field to change it. Smart Route is selected by default for a new trip. The four cards share a two-column layout. Each distinct winning road appears once, with the selected route in front and other routes at 35% opacity. When multiple cards use the same road, the shared labels appear below the cards.
 
+## Choosing a road
+
+The road selector shows the actual routes above the four recommendation cards. Tap a road card or a line on the map to select it for Steps, Preview and Start. Smart Route is the initial selection. The selector keeps all category winners and fills up to three slots with distinct alternatives when available. A route name highlights a prominent road, not a required stop.
+
+For ordinary car journeys of at least 4 km straight-line distance with no intermediate stops, a sparse OSRM result can trigger one supplementary request to Valhalla. This sends the same start and destination coordinates to the second service. A failed supplementary request leaves the original routes available. Bike routing retains its highway and toll checks. To require a specific town on the way, use **Add stop**.
+
+The default OpenStreetMap tiles use a local day/night colour treatment on both maps. Custom tile URLs retain their own design. Road geometry, names and routing data are unchanged by the colour treatment.
+
 ## Install and update
 
 [Download the latest Android APK](https://github.com/jiatachira/maga-maps/releases/latest) from the release assets. Install version 0.6.0 or later once by hand. This testing build uses OpenStreetMap without Google API keys or live traffic. Compare Fastest, Shortest, Fuel Saver and Smart Route, select a card and tap Start for foreground navigation. Two or more cards may show the same road.
@@ -155,7 +163,7 @@ Google-configured builds instead use the Maps traffic layer where available. Tap
 - **Theme** in Navigation settings offers Light, Dark, System default and Auto. Auto switches to dark mode from 18:00 through 05:59 local time. Google guidance uses the SDK's automatic night mode.
 - **Turn markers** show the next manoeuvre at the junction during OpenStreetMap guidance and preview. Roundabouts use the driving side for entry and preserve the supplied exit number. An arrow is a manoeuvre cue, not a lane assignment.
 - **Trip progress** compares distance along the selected route with the planned distance from the navigation start. Replanning includes distance recorded before the new route.
-- **Trip summary** opens after End or arrival during live OpenStreetMap guidance. Distance is estimated from GPS speeds, with readings below 0.55 m/s treated as stopped. Missing or unreliable readings, gaps over five seconds and time away from the app are excluded from the moving and stopped totals. The summary is only shown for the current trip and is not saved.
+- **Trip summary** opens after End or arrival during live OpenStreetMap guidance. Distance is estimated from GPS speeds, with readings below 0.55 m/s treated as stopped. Missing or unreliable readings, gaps over five seconds and time away from the app are excluded from the moving and stopped totals. Save trip history is on by default. Turn it off in Settings to stop recording future trips.
 
 ## Navigation and preview in 1.0.0
 
@@ -165,4 +173,15 @@ These controls apply to the OpenStreetMap Android build. Google-configured build
 2. Check the numbered pins and selected road. Changing stops recalculates the trip using the current vehicle and road preferences. OSRM or Valhalla receives all requested coordinates. Alternatives may be limited for multi-stop trips. Motorcycle restrictions are checked on each leg. The ETA excludes time spent parked.
 3. Tap **Preview** to simulate the selected road without live GPS tracking, speech or rerouting. Pause, drag the slider, play again or tap **Exit** to return to the comparison. Playback is accelerated and pauses in the background. Loading routes and uncached map tiles still needs internet access.
 4. Tap **Start** for live guidance. The vehicle follows the road between GPS updates. The map faces the travel direction, zooms out at speed and zooms in near a turn. The compass switches between heading up and north up. Drag or pinch to inspect the map. Following resumes after ten seconds without gestures or when you tap **Re-center**.
-5. The grey line shows the completed part of the current route. On a reroute the line starts again at the new origin and only outstanding stops are requested. The app does not save a travel history. Keep it open for live GPS guidance.
+5. The grey line shows the completed part of the current route. On a reroute the line starts again at the new origin and only outstanding stops are requested. Keep it open for live GPS guidance.
+
+## Trip tools in 1.3.0
+
+Use the grid button beside the vehicle controls in the OpenStreetMap build.
+
+- **My vehicles** saves named profiles. Fuel use, remaining range and cost are estimates. Correct remaining fuel after refuelling.
+- **Trip history** stores completed session details and sampled GPS tracks locally. Filter trips by date or vehicle, delete entries or plan another trip from your current position. Previews are excluded.
+- **Remember parking** in the trip summary saves a location, optional notes and a copy of a chosen photo locally. **Find my vehicle** requests walking directions from Valhalla using current and parking coordinates. Delete the saved parking entry to remove its stored copy.
+- Search along your route for stops. Overpass receives route area queries. Checking a detour sends the proposed stop to the routing provider.
+- While navigating, Overpass receives approximate position queries for nearby posted speed data. Speed alerts and lane arrows depend on map coverage. Always follow posted signs. The roundabout diagram requires known approach and exit directions.
+- **3D** requests styles and map tiles for the displayed area from OpenFreeMap. Building detail varies by area. Switch to 2D if the style cannot load. Both views use the same selected route.

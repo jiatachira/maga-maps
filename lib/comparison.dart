@@ -29,11 +29,31 @@ class RoadLine {
   RoadLine(this.drive, this.categories);
   final Drive drive;
   final List<Preference> categories;
-  bool selected(Preference mode) => categories.contains(mode);
-  Color color(Preference mode) => selected(mode)
-      ? mode.color
-      : categories.first.color.withValues(alpha: 0.35);
+  int number = 0;
+  String via = '';
+  String get name => via.isEmpty ? 'Route $number' : 'Via $via';
+  Color get accent => categories.contains(Preference.smart)
+      ? Preference.smart.color
+      : categories.firstOrNull?.color ??
+            (number.isEven ? const Color(0xff037997) : const Color(0xffbd4764));
+  bool selected(Preference mode, [RoadLine? chosen]) =>
+      chosen == null ? categories.contains(mode) : identical(this, chosen);
+  Color color(Preference mode, [RoadLine? chosen]) => selected(mode, chosen)
+      ? chosen == null
+            ? mode.color
+            : accent
+      : accent.withValues(alpha: 0.35);
   String get labels => categories.map((c) => c.label).join(' + ');
+
+  late final Map<String, double> roads = () {
+    final totals = <String, double>{};
+    for (final s in drive.steps) {
+      final name = s.road.trim();
+      if (name.isEmpty || s.metres <= 0 || s.type == 'arrive') continue;
+      totals[name] = (totals[name] ?? 0) + s.metres;
+    }
+    return totals;
+  }();
 }
 
 class Comparison {
@@ -48,28 +68,197 @@ class Comparison {
       line.categories.add(category);
       winners[category] = line;
     }
-    lines = paths.values.toList();
+    // Keep every category winner. Fill spare slots with the most distinct
+    // remaining roads, including those that do not win a category.
+    lines = [
+      winners[Preference.smart]!,
+      ...paths.values.where((r) => !r.categories.contains(Preference.smart)),
+    ];
+    final extras = {
+      for (final d in candidates)
+        if (!paths.containsKey(d.geometryId)) d.geometryId: d,
+    };
+    while (lines.length < 3 && extras.isNotEmpty) {
+      double best = -1;
+      Drive? pick;
+      for (final d in extras.values) {
+        double score = 1;
+        for (final r in lines) {
+          final delta = d.differenceFrom(r.drive);
+          if (delta < score) score = delta;
+        }
+        if (score > best) {
+          best = score;
+          pick = d;
+        }
+      }
+      if (pick == null) break;
+      lines.add(RoadLine(pick, []));
+      extras.remove(pick.geometryId);
+    }
+    for (final (i, line) in lines.indexed) {
+      line.number = i + 1;
+      final names = line.roads.keys.toList()
+        ..sort((a, b) => line.roads[b]!.compareTo(line.roads[a]!));
+      line.via =
+          names
+              .where(
+                (name) => lines.every(
+                  (other) => other == line || !other.roads.containsKey(name),
+                ),
+              )
+              .firstOrNull ??
+          names.firstOrNull ??
+          '';
+    }
   }
   final winners = <Preference, RoadLine>{};
   late final List<RoadLine> lines;
-  List<RoadLine> ordered(Preference selected) => [
+  List<RoadLine> ordered(Preference selected, [RoadLine? chosen]) => [
     for (final line in lines)
-      if (!line.selected(selected)) line,
-    winners[selected]!,
+      if (!line.selected(selected, chosen)) line,
+    chosen ?? winners[selected]!,
   ];
 
-  Set<g.Polyline> polylines(Preference selected) => {
-    for (final line in ordered(selected))
+  Set<g.Polyline> polylines(
+    Preference selected, {
+    RoadLine? chosen,
+    ValueChanged<RoadLine>? onSelect,
+  }) => {
+    for (final line in ordered(selected, chosen))
       g.Polyline(
-        polylineId: g.PolylineId(line.categories.first.name),
+        polylineId: g.PolylineId('route-${line.number}'),
+        consumeTapEvents: onSelect != null,
+        onTap: () => onSelect?.call(line),
         points: line.drive.path.map(googlePoint).toList(),
-        color: line.color(selected),
-        width: line.selected(selected) ? 8 : 4,
-        zIndex: line.selected(selected) ? 10 : 1,
+        color: line.color(selected, chosen),
+        width: line.selected(selected, chosen) ? 8 : 4,
+        zIndex: line.selected(selected, chosen) ? 10 : 1,
         startCap: g.Cap.roundCap,
         endCap: g.Cap.roundCap,
       ),
   };
+}
+
+class RoadPicker extends StatelessWidget {
+  const RoadPicker(this.lines, this.active, this.onSelect, {super.key});
+  final List<RoadLine> lines;
+  final RoadLine active;
+  final ValueChanged<RoadLine> onSelect;
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (lines.length == 1) {
+      return Text(
+        'Only one distinct route found.',
+        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          '${lines.length} routes  ·  ${active.name}',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 6),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final line in lines) ...[
+                if (line.number > 1) const SizedBox(width: 6),
+                Expanded(
+                  child: Semantics(
+                    selected: line == active,
+                    button: true,
+                    label: 'Route ${line.number} of ${lines.length}',
+                    child: Material(
+                      color: line == active
+                          ? scheme.primaryContainer
+                          : scheme.surfaceContainer,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(
+                          color: line == active
+                              ? scheme.primary
+                              : scheme.outlineVariant,
+                          width: line == active ? 1.6 : 1,
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        key: ValueKey('road-${line.number}'),
+                        onTap: () => onSelect(line),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 6,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    line == active
+                                        ? Icons.check_circle
+                                        : Icons.route_rounded,
+                                    size: 16,
+                                    color: scheme.brightness == Brightness.dark
+                                        ? Color.lerp(
+                                            line.accent,
+                                            Colors.white,
+                                            .45,
+                                          )
+                                        : line.accent,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Expanded(
+                                    child: Text(
+                                      durationLabel(line.drive.seconds),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Text(
+                                line.via.isEmpty ? line.name : line.via,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                distanceLabel(line.drive.metres),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 g.LatLng googlePoint(LatLng p) => g.LatLng(p.latitude, p.longitude);

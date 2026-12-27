@@ -44,6 +44,7 @@ class LegStep {
     required this.modifier,
     required this.path,
     required this._instruction,
+    this.lanes = const [],
     this.exit,
     this.drivingSide,
   });
@@ -55,6 +56,7 @@ class LegStep {
       road = j['name'] ?? '',
       type = j['maneuver']['type'],
       modifier = j['maneuver']['modifier'] ?? '',
+      lanes = readLanes(j),
       exit = j['maneuver']['exit'],
       drivingSide = j['driving_side'],
       path = (j['geometry']['coordinates'] as List)
@@ -62,6 +64,23 @@ class LegStep {
           .toList();
   final double metres, seconds;
   final String road, type, modifier;
+  final List<({List<String> arrows, bool valid})> lanes;
+  static List<({List<String> arrows, bool valid})> readLanes(Json j) {
+    final intersection = (j['intersections'] as List?)?.firstOrNull;
+    final raw = intersection?['lanes'];
+    if (raw is! List || raw.length < 2 || raw.length > 8) return [];
+    final rows = [
+      for (final lane in raw)
+        if (lane is Map && lane['indications'] is List)
+          (
+            arrows: (lane['indications'] as List).whereType<String>().toList(),
+            valid: lane['valid'] == true || lane['valid'] == 'true',
+          ),
+    ];
+    if (rows.length != raw.length || !rows.any((l) => l.valid)) return [];
+    return rows;
+  }
+
   final int? exit;
   final String? drivingSide;
   bool get entersLeft => drivingSide != 'right';
@@ -128,6 +147,46 @@ class Drive {
   final double? staticSeconds;
   final String? routeToken;
   final List<String> warnings;
+
+  // Compare road coverage, independent of vertex density and provider
+  // rounding. Cells are roughly 50 metres across at Sri Lankan latitudes.
+  late final Set<(int, int)> _cells = _roadCells();
+  Set<(int, int)> _roadCells() {
+    final cells = <(int, int)>{};
+    for (int i = 1; i < path.length; i++) {
+      final a = path[i - 1], b = path[i];
+      final dx = (b.longitude - a.longitude) * 2200,
+          dy = (b.latitude - a.latitude) * 2200;
+      final count = math.max(1, (math.max(dx.abs(), dy.abs()) * 2).ceil());
+      for (int n = 0; n <= count; n++) {
+        cells.add((
+          (a.longitude * 2200 + dx * n / count).floor(),
+          (a.latitude * 2200 + dy * n / count).floor(),
+        ));
+      }
+    }
+    return cells;
+  }
+
+  double differenceFrom(Drive other) {
+    if (geometryId == other.geometryId) return 0;
+    final covered = other._cells;
+    int different = 0;
+    for (final (x, y) in _cells) {
+      if (covered.contains((x, y))) continue;
+      bool near = false;
+      for (int dx = -1; dx <= 1 && !near; dx++) {
+        for (int dy = -1; dy <= 1; dy++) {
+          if (covered.contains((x + dx, y + dy))) {
+            near = true;
+            break;
+          }
+        }
+      }
+      if (!near) different++;
+    }
+    return different / math.max(1, _cells.length);
+  }
 
   // Compare geometry rather than duration, distance, or a provider label.
   // Repeated points and additional vertices on a straight edge are immaterial.
@@ -312,7 +371,7 @@ class TripApi {
   final Map<String, String>? googleHeaders;
   bool get google => googleHeaders != null;
   final http.Client client;
-  static const agent = 'MagaMaps/1.1 (lk.maga.maga)';
+  static const agent = 'MagaMaps/1.3 (lk.maga.maga)';
   static const searchHost = String.fromEnvironment(
     'SEARCH_HOST',
     defaultValue: 'photon.komoot.io',
@@ -347,7 +406,7 @@ class TripApi {
 
   static const nearbyHost = String.fromEnvironment(
     'NEARBY_HOST',
-    defaultValue: 'overpass.kumi.systems',
+    defaultValue: 'overpass-api.de',
   );
   static const tiles = String.fromEnvironment(
     'TILES',
@@ -380,6 +439,30 @@ class TripApi {
     final data = await _get(uri, seconds: 10);
     final places = [for (final f in data['features']) Place.photon(f)];
     return _remember(uri, combinePlaces(places, []));
+  }
+
+  Future<List> limits(LatLng point) async {
+    final area = _centre(point);
+    final query =
+        '[out:json][timeout:9];way["highway"]["maxspeed"](around:1100,${area["lat"]},${area["lon"]});out geom 150;';
+    final response = await _get(
+      Uri.https(nearbyHost, '/api/interpreter', {'data': query}),
+      seconds: 12,
+    );
+    return response['elements'] as List;
+  }
+
+  Future<Drive> walk(LatLng start, LatLng end) async {
+    final uri = Uri.https(directionsHost, '/route', {
+      'json': jsonEncode({
+        'locations': [
+          for (final p in [start, end]) {'lat': p.latitude, 'lon': p.longitude},
+        ],
+        'costing': 'pedestrian',
+        'units': 'kilometers',
+      }),
+    });
+    return _directions(await _get(uri), TravelMode.car, 1).first;
   }
 
   Future<List<Place>> nearby(Nearby category, LatLng centre) async {
@@ -475,6 +558,7 @@ class TripApi {
     TravelMode mode = TravelMode.car,
     bool avoidNarrow = false,
     List<Place> stops = const [],
+    bool explore = true,
   }) async {
     final places = [start, ...stops, end];
     if (stops.isNotEmpty && google) {
@@ -497,12 +581,54 @@ class TripApi {
     }
     if (mode == TravelMode.car && !avoidNarrow) {
       try {
-        return await _carRoutes(places);
+        final roads = await _carRoutes(places);
+        if (!explore ||
+            stops.isNotEmpty ||
+            metresBetween(start.point, end.point) < 4000 ||
+            roads.map((r) => r.geometryId).toSet().length >= 3) {
+          return roads;
+        }
+        // Supplement a sparse result with a different costing profile.
+        // Never discard a working OSRM plan if the optional service is down.
+        try {
+          final express = roads.first.steps.any(
+            (s) => _expressway.hasMatch(s.road),
+          );
+          final extra = await _valhalla(
+            places,
+            mode,
+            avoidNarrow,
+            expressPreference: !express,
+            seconds: 5,
+          );
+          for (final road in extra) {
+            if (roads.every(
+              (r) =>
+                  road.differenceFrom(r) >= .04 ||
+                  r.differenceFrom(road) >= .04,
+            )) {
+              roads.add(road);
+            }
+          }
+        } on Exception {
+          return roads;
+        }
+        return roads;
       } on Object {
         // Public OSRM can be unreachable or fail to snap both points.
         // Retry with Valhalla's auto profile, never for motorcycle requests.
       }
     }
+    return _valhalla(places, mode, avoidNarrow);
+  }
+
+  Future<List<Drive>> _valhalla(
+    List<Place> places,
+    TravelMode mode,
+    bool avoidNarrow, {
+    bool? expressPreference,
+    int seconds = 18,
+  }) async {
     final bike = mode == TravelMode.motorcycle;
     final options = {
       'locations': [
@@ -510,9 +636,13 @@ class TripApi {
           {'lat': p.point.latitude, 'lon': p.point.longitude},
       ],
       'costing': bike ? 'motorcycle' : 'auto',
-      if (bike || avoidNarrow)
+      if (bike || avoidNarrow || expressPreference != null)
         'costing_options': {
           (bike ? 'motorcycle' : 'auto'): {
+            if (expressPreference != null && !bike) ...{
+              'use_highways': expressPreference ? 1 : 0,
+              'use_tolls': expressPreference ? 1 : 0,
+            },
             if (bike) ...{'use_highways': 0, 'use_tolls': 0},
             if (avoidNarrow) ...{
               'use_tracks': 0,
@@ -524,12 +654,12 @@ class TripApi {
           },
         },
       'units': 'kilometers',
-      if (stops.isEmpty) 'alternates': 2,
+      if (places.length == 2) 'alternates': 2,
     };
     final uri = Uri.https(directionsHost, '/route', {
       'json': jsonEncode(options),
     });
-    final response = await _get(uri);
+    final response = await _get(uri, seconds: seconds);
     return _directions(response, mode, places.length - 1);
   }
 
@@ -600,6 +730,6 @@ List<LatLng> _decodeShape(String shape, {int scale = 1000000}) {
 }
 
 final _expressway = RegExp(
-  r'\b(?:express\s*way|motorway|freeway|E[ -]?0?[1-9]\d?)\b|අධිවේගී|அதிவேக',
+  r'\b(?:express\s*way|motorway|freeway|E[ -]?0{0,2}[1-9]\d?)\b|අධිවේගී|அதிவேக',
   caseSensitive: false,
 );

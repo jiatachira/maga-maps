@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'trips.dart';
+import 'street_tiles.dart';
 import 'comparison.dart';
 
 import 'package:google_maps_flutter/google_maps_flutter.dart' as g;
@@ -44,6 +45,8 @@ extension CategoryIcon on Nearby {
     Nearby.cafe => Icons.local_cafe,
     Nearby.school => Icons.school,
     Nearby.bank => Icons.account_balance,
+    Nearby.repair => Icons.car_repair,
+    Nearby.toilets => Icons.wc,
     Nearby.parking => Icons.local_parking,
   };
 }
@@ -625,10 +628,8 @@ class _ResultMapState extends State<ResultMap> {
                       children: [
                         if (widget.tiles)
                           TileLayer(
-                            tileBuilder:
-                                Theme.of(context).brightness == Brightness.dark
-                                ? darkModeTileBuilder
-                                : null,
+                            tileDisplay: const TileDisplay.instantaneous(),
+                            tileBuilder: streetTile,
                             urlTemplate: TripApi.tiles,
                             maxNativeZoom: 19,
                             userAgentPackageName: 'lk.maga.maga',
