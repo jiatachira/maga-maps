@@ -1,0 +1,33 @@
+name: Refresh Sri Lanka places
+on:
+  schedule:
+    - cron: '21 22 * * 6'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: maga-places
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Rebuild the ODbL place catalogue
+        run: |
+          python -m pip install --only-binary=:all: osmium==4.4.0
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/lk.pbf" https://download.geofabrik.de/asia/sri-lanka-latest.osm.pbf
+          python tool/prepare_pois.py "$RUNNER_TEMP/lk.pbf" assets
+      - name: Publish changed data only
+        run: |
+          git add assets/pois.gz assets/pois.json
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Refresh Sri Lanka places from OpenStreetMap'
+            git push origin HEAD:main
+          fi

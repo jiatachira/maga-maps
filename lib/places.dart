@@ -8,16 +8,33 @@ typedef Json = Map<String, dynamic>;
 LatLng coordinate(List xy) => LatLng(xy[1].toDouble(), xy[0].toDouble());
 
 class Place {
-  const Place(this.name, this.point, [this.detail = '']);
+  const Place(
+    this.name,
+    this.point, [
+    this.detail = '',
+    this.kind = '',
+    this.hours = '',
+    this.phone = '',
+  ]);
+  final String kind, hours, phone;
   final String name;
   final LatLng point;
   final String detail;
 
-  factory Place.fromJson(Json j) =>
-      Place(j['name'], coordinate(j['xy']), j['detail']);
+  factory Place.fromJson(Json j) => Place(
+    j['name'],
+    coordinate(j['xy']),
+    j['detail'],
+    j['kind'] ?? '',
+    j['hours'] ?? '',
+    j['phone'] ?? '',
+  );
   Json toJson() => {
     'name': name,
     'detail': detail,
+    if (kind.isNotEmpty) 'kind': kind,
+    if (hours.isNotEmpty) 'hours': hours,
+    if (phone.isNotEmpty) 'phone': phone,
     'xy': [point.longitude, point.latitude],
   };
   factory Place.pin(LatLng p) => Place(
@@ -45,6 +62,9 @@ class Place {
       parts.isEmpty ? 'Map result' : parts.first,
       coordinate(feature['geometry']['coordinates']),
       parts.skip(1).join(', '),
+      props['osm_value'] ?? '',
+      props['opening_hours'] ?? '',
+      props['phone'] ?? '',
     );
   }
 }

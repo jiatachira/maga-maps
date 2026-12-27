@@ -1,3 +1,8 @@
+import 'dart:async';
+
+import 'catalog.dart';
+import 'discover.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -121,6 +126,8 @@ class Finder extends StatefulWidget {
     this.recent = const [],
     this.query,
     this.savedOnly = false,
+    this.catalog,
+    this.details,
     this.readCurrent,
     this.storeCurrent,
     this.category,
@@ -132,6 +139,8 @@ class Finder extends StatefulWidget {
   final String? query, shortcut;
   final List<Place> recent;
   final bool origin, savedOnly, tiles;
+  final PlaceCatalog? catalog;
+  final Future<bool?> Function(BuildContext, Place)? details;
   final Future<(LatLng, double)> Function()? readCurrent;
   final Future<void> Function(Place)? storeCurrent;
   final Nearby? category;
@@ -147,6 +156,50 @@ class _FinderState extends State<Finder> {
   String? message;
   bool waiting = false, sriLanka = true;
   int request = 0;
+  Timer? debounce;
+  void suggest() {
+    reset();
+    final q = text.text.trim();
+    if (q.length < 2) return;
+    final id = request;
+    debounce = Timer(const Duration(milliseconds: 300), () async {
+      if (!mounted || id != request) return;
+      final nearby = categoryQuery(q);
+      final phrase = searchPhrase(q);
+      final matches = <Place>[
+        ...knownPlaces(q),
+        ...widget.saved.where(
+          (p) => p.name.toLowerCase().startsWith(q.toLowerCase()),
+        ),
+        ...widget.recent.where(
+          (p) => p.name.toLowerCase().startsWith(q.toLowerCase()),
+        ),
+      ];
+      if (sriLanka && widget.catalog != null) {
+        final places = await widget.catalog!.lookup(
+          nearby == null ? phrase : nearby.tag.split(':').last,
+          widget.centre,
+          radius: nearby == null ? 0 : 4000,
+        );
+        matches.addAll(
+          places.where(
+            (p) => nearby == null || p.kind == nearby.tag.split(':').last,
+          ),
+        );
+      }
+      if (!mounted || id != request) return;
+      final list = combinePlaces(
+        matches,
+        [],
+        query: phrase,
+        centre: widget.centre,
+      );
+      setState(() {
+        results = list.take(10).toList();
+        message = list.isEmpty ? 'Tap Search for online results.' : null;
+      });
+    });
+  }
 
   Future<void> saveHere() async {
     if (waiting) return;
@@ -237,13 +290,17 @@ class _FinderState extends State<Finder> {
 
   @override
   void dispose() {
+    debounce?.cancel();
     text.dispose();
     scroll.dispose();
     super.dispose();
   }
 
   Future<void> search([Nearby? nearby]) async {
-    final query = text.text.trim();
+    debounce?.cancel();
+    final raw = text.text.trim();
+    nearby ??= categoryQuery(raw);
+    final query = sriLanka ? searchPhrase(raw) : raw;
     if (nearby == null && query.isEmpty) return;
     if (waiting && category == nearby) return;
     if (nearby != null) text.clear();
@@ -268,6 +325,25 @@ class _FinderState extends State<Finder> {
       }
     }
 
+    List<Place> pois = [];
+    Future<void> businesses() async {
+      if (widget.catalog == null || !sriLanka) return;
+      pois = await widget.catalog!.lookup(
+        nearby == null ? query : nearby.tag.split(':').last,
+        widget.centre,
+        radius: nearby == null ? 0 : 4000,
+      );
+      if (nearby != null) {
+        pois = pois
+            .where(
+              (p) =>
+                  p.kind == nearby!.tag.split(':').last &&
+                  metresBetween(widget.centre, p.point) <= 4000,
+            )
+            .toList();
+      }
+    }
+
     Future<void> offline() async {
       if (nearby != null || !sriLanka || local.isNotEmpty) return;
       try {
@@ -280,16 +356,25 @@ class _FinderState extends State<Finder> {
       }
     }
 
-    await Future.wait([remote(), offline()]);
+    await Future.wait([remote(), offline(), businesses()]);
     if (!mounted || id != request) return;
     setState(() {
       waiting = false;
       results = combinePlaces(
-        online,
+        [...pois.take(8), ...online, ...pois.skip(8)],
         local,
         query: nearby == null ? query : null,
         centre: widget.centre,
       );
+      if (nearby != null) {
+        results!.sort(
+          (a, b) => metresBetween(
+            widget.centre,
+            a.point,
+          ).compareTo(metresBetween(widget.centre, b.point)),
+        );
+      }
+      results = results!.take(40).toList();
       if (unavailable) {
         message = results!.isEmpty
             ? 'Online search unavailable. Check your connection or choose on map.'
@@ -303,6 +388,7 @@ class _FinderState extends State<Finder> {
   }
 
   void reset() {
+    debounce?.cancel();
     request++;
     setState(() {
       final matches = knownPlaces(text.text);
@@ -404,7 +490,11 @@ class _FinderState extends State<Finder> {
           ListTile(
             leading: CircleAvatar(
               backgroundColor: pale,
-              child: Icon(icon, color: blue, size: 21),
+              child: Icon(
+                p.kind.isEmpty ? icon : symbolFor(p.kind).$1,
+                color: blue,
+                size: 21,
+              ),
             ),
             title: Text(
               p.name,
@@ -419,6 +509,16 @@ class _FinderState extends State<Finder> {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
+            trailing: widget.details == null
+                ? null
+                : IconButton(
+                    tooltip: 'Place details',
+                    icon: const Icon(Icons.info_outline_rounded),
+                    onPressed: () async {
+                      final go = await widget.details!(context, p);
+                      if (mounted && go == true) pick(p);
+                    },
+                  ),
             onTap: () => pick(p),
           ),
       ],
@@ -500,7 +600,7 @@ class _FinderState extends State<Finder> {
                       ],
                     ),
                   ),
-                  onChanged: (_) => reset(),
+                  onChanged: (_) => suggest(),
                   onSubmitted: (_) => search(),
                 ),
               ),

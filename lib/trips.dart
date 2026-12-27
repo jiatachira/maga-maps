@@ -375,7 +375,7 @@ class TripApi {
   final Map<String, String>? googleHeaders;
   bool get google => googleHeaders != null;
   final http.Client client;
-  static const agent = 'MagaMaps/1.3 (lk.maga.maga)';
+  static const agent = 'MagaMaps/2.1 (lk.maga.maga)';
   static const searchHost = String.fromEnvironment(
     'SEARCH_HOST',
     defaultValue: 'photon.komoot.io',
@@ -524,6 +524,9 @@ class TripApi {
                   category.label,
               LatLng(pos['lat'].toDouble(), pos['lon'].toDouble()),
               address,
+              parts.last,
+              tags['opening_hours'] ?? '',
+              tags['phone'] ?? tags['contact:phone'] ?? '',
             ),
           );
         }

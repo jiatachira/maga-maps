@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'assist.dart';
+import 'catalog.dart';
+import 'discover.dart';
 import 'design.dart';
 import 'route_split.dart';
 
@@ -1009,6 +1011,8 @@ class _PlannerState extends State<Planner>
           origin: false,
           tiles: widget.tiles,
           shortcut: key,
+          catalog: catalog,
+          details: (ctx, p) => details(ctx, p, 'Set $key'),
         ),
       ),
     );
@@ -1637,6 +1641,21 @@ class _PlannerState extends State<Planner>
     headers: {'User-Agent': TripApi.agent},
   );
   final updates = AppUpdates();
+  PlaceCatalog? catalog;
+  Future<bool?> details(BuildContext ctx, Place p, String action) =>
+      showPlaceDetails(
+        ctx,
+        p,
+        centre,
+        saved: saved.any((s) => s.point == p.point),
+        store: storeBookmark,
+        action: action,
+      );
+  Future<void> openPin(Place p) async {
+    final go = await details(context, p, 'Directions');
+    if (mounted && go == true && !navigating) select(p, false);
+  }
+
   bool avoidNarrow = false;
   Appearance appearance = Appearance.auto;
   bool night = nightAt(clock.now());
@@ -1794,6 +1813,9 @@ class _PlannerState extends State<Planner>
     );
     loadSettings();
     updates.initialize(storage);
+    if (widget.tiles) {
+      catalog = PlaceCatalog(api.client)..start();
+    }
     releaseTimer = Timer.periodic(const Duration(hours: 1), (_) {
       if (foreground && !navigating) updates.check(automatic: true);
     });
@@ -1910,6 +1932,7 @@ class _PlannerState extends State<Planner>
     playback.dispose();
     nightTimer?.cancel();
     releaseTimer?.cancel();
+    catalog?.dispose();
     updates.dispose();
     roadHits.dispose();
     refreshTiles.close();
@@ -2033,6 +2056,16 @@ class _PlannerState extends State<Planner>
           saved: saved,
           origin: origin,
           savedOnly: bookmarks,
+          catalog: catalog,
+          details: (ctx, p) => details(
+            ctx,
+            p,
+            origin
+                ? 'Set as start'
+                : via
+                ? 'Add stop'
+                : 'Directions',
+          ),
           readCurrent: bookmarks ? readBookmark : null,
           storeCurrent: bookmarks ? storeBookmark : null,
           query: query,
@@ -3575,6 +3608,12 @@ class _PlannerState extends State<Planner>
               });
             },
           ),
+        if (catalog != null &&
+            !navigating &&
+            !preview &&
+            picking == null &&
+            end == null)
+          DiscoverLayer(catalog!, openPin),
         if (split != null)
           PolylineLayer(
             polylines: [

@@ -8,6 +8,16 @@ Choose Car, Bike or Walk. Search with **Directions** or the microphone. Android 
 
 Open **Saved places → Save current location** to name a fresh GPS position. Review its accuracy before saving. This does not change your route or parking spot. Under **Me → Navigation settings**, choose a map theme and guidance preferences, then tap **Save navigation settings**.
 
+## Discover places in 2.1
+
+Zoom to level 14 or closer on the main OpenStreetMap screen while exploring. Tap a coloured pin or the info icon on a result for place details. Distances are straight-line from the map centre. Hours and phone numbers are supplied by contributors when available. Verify them with the venue. Tap Directions to choose the place, then select a route and Start. Place icons are hidden during navigation.
+
+Type at least two characters for suggestions after a short pause. Try “kolamba”, “කොළඹ”, “mahargama”, “Keells” or “petrol shed near me”. Nearby results use the map centre, so re-centre first for results near your phone. Matching includes selected Sinhala and Singlish aliases and limited single-edit typo tolerance. Search submits the query to online providers. Typing alone uses the index, recent destinations and saved places.
+
+**Place catalogue** © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), distributed under the [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The [downloadable database](assets/pois.gz) is a filtered, reformatted selection of points and approximate way centres from [Geofabrik Sri Lanka](https://download.geofabrik.de/asia/sri-lanka.html). It excludes relations, private features and many unnamed records. Coverage, entrances and contact information may be incomplete. This dataset stays separate from the GeoNames index.
+
+Generate with Python 3.13 and osmium 4.4.0 using `python tool/prepare_pois.py sri-lanka-latest.osm.pbf assets`. The scheduled GitHub workflow rebuilds the catalogue each week and commits changed data only. On launch the Android app checks a small manifest on GitHub at most daily after a successful check, without transmitting search terms or coordinates. If changed, it downloads the compressed snapshot, verifies its size, SHA-256, schema and rows, then switches to it on next launch. A failed fetch leaves the previous copy usable.
+
 ## Choosing a road
 
 The OpenStreetMap build starts with Smart Route for vehicles or Fastest for walking. Tap a road or time bubble or swipe sideways on the summary. The selected route appears in blue. Badges identify the categories it wins and estimates compare it to your previous selection. All category winners are kept and distinct alternatives are added when available. Time bubbles can be hidden when space is limited. Swipe down to collapse the summary. Swipe up or tap the arrow for all roads, route preferences, stops, preview and directions. Share route opens the Android share sheet with endpoint and stop coordinates, a road name and estimates. Other apps may recalculate a different path.
@@ -101,7 +111,7 @@ With no Maps key the test build identifies itself on the planner and uses the ex
 
 - Move the map to an area, then tap Fuel or swipe the categories for restaurants, supermarkets, pharmacies and more. Nearby searches use a 4 km radius around the map centre. The distance shown alongside a place is straight-line distance from that centre.
 - Type a name and submit it to search Sri Lanka. Select Worldwide in the top right for a global online search. Tap Map above the results to compare numbered pins, then choose a pin or use the arrows to select a destination or start.
-- Text search uses up to 30 Photon results plus up to 24 Sri Lankan GeoNames matches, with close duplicates removed. The bundled lookup can find names and some alternate spellings without an internet connection. Full map tiles, routing and nearby businesses need a connection. The data can be incomplete or out of date.
+- Text search uses up to 30 Photon results plus up to 24 Sri Lankan GeoNames matches, with close duplicates removed. The bundled lookup can find names and some alternate spellings without an internet connection. Full map tiles, routing and live provider results need a connection. The data can be incomplete or out of date.
 
 ## Try a trip
 

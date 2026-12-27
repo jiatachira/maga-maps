@@ -54,6 +54,7 @@ class UpdateInstaller(private val activity: Activity) {
             when (call.method) {
                 "info" -> result.success(mapOf(
                     "path" to apk.path,
+                    "catalog" to File(activity.noBackupFilesDir, "places").path,
                     "version" to manager.getPackageInfo(activity.packageName, 0).versionName
                 ))
                 "install" -> {
