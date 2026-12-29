@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart' as geo;
 import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 
 import 'trips.dart';
+import 'travel_tools.dart';
 
 ml.LatLng _pos(geo.LatLng p) => ml.LatLng(p.latitude, p.longitude);
 
@@ -17,6 +17,7 @@ class CityMap extends StatefulWidget {
     required this.route,
     required this.bearing,
     this.heading = 0,
+    this.mode = TravelMode.car,
     required this.zoom,
     required this.speed,
     required this.follow,
@@ -26,6 +27,7 @@ class CityMap extends StatefulWidget {
   });
   final geo.LatLng point;
   final Drive? route;
+  final TravelMode mode;
   final geo.LatLng? next;
   final double bearing, zoom, heading;
   final int speed;
@@ -53,7 +55,7 @@ class _CityState extends State<CityMap> {
     timeout = Timer(const Duration(seconds: 18), () {
       if (mounted && !ready) widget.fail();
     });
-    timer = Timer.periodic(const Duration(milliseconds: 85), (_) => tick());
+    timer = Timer.periodic(const Duration(milliseconds: 32), (_) => tick());
   }
 
   @override
@@ -128,17 +130,23 @@ class _CityState extends State<CityMap> {
         ml.CircleOptions(
           geometry: _pos(widget.point),
           circleRadius: 10,
+          circleOpacity: widget.follow ? 0 : 1,
+          circleStrokeOpacity: widget.follow ? 0 : 1,
           circleColor: '#2075ff',
           circleStrokeWidth: 4,
           circleStrokeColor: '#ffffff',
         ),
       );
-      if (mounted) setState(() => ready = true);
+      if (mounted) {
+        setState(() => ready = true);
+        tick();
+      }
     } catch (_) {
       if (mounted) widget.fail();
     }
   }
 
+  bool? hidden;
   geo.LatLng? last, lastTurn;
   ml.CameraPosition? lastCamera;
   Future<void> tick() async {
@@ -153,9 +161,19 @@ class _CityState extends State<CityMap> {
       } else if (!widget.follow) {
         lastCamera = null;
       }
-      if (mounted && last != widget.point) {
+      if (mounted &&
+          (hidden != widget.follow ||
+              (!widget.follow && last != widget.point))) {
+        hidden = widget.follow;
         last = widget.point;
-        await map.updateCircle(car!, ml.CircleOptions(geometry: _pos(last!)));
+        await map.updateCircle(
+          car!,
+          ml.CircleOptions(
+            geometry: _pos(last!),
+            circleOpacity: widget.follow ? 0 : 1,
+            circleStrokeOpacity: widget.follow ? 0 : 1,
+          ),
+        );
       }
       if (mounted && lastTurn != widget.next) {
         lastTurn = widget.next;
@@ -194,14 +212,9 @@ class _CityState extends State<CityMap> {
       if (ready && widget.follow && widget.route != null)
         IgnorePointer(
           child: Center(
-            child: Transform.rotate(
-              angle: (widget.heading - widget.bearing) * math.pi / 180,
-              child: const Icon(
-                Icons.navigation_rounded,
-                size: 30,
-                color: Colors.white,
-                shadows: [Shadow(color: Colors.black54, blurRadius: 5)],
-              ),
+            child: TravelMarker(
+              widget.mode,
+              bearing: widget.heading - widget.bearing,
             ),
           ),
         ),

@@ -141,7 +141,25 @@ void main() {
         ),
       );
       await t.pump();
-      await t.pump(const Duration(seconds: 1));
+      if (i == 6 && offset == 0) {
+        // Flush delivery of the asynchronous stream and start the frame clock.
+        await t.pump();
+        final camera = t
+            .widget<FlutterMap>(find.byType(FlutterMap))
+            .mapController!;
+        final start = camera.camera.center.latitude;
+        await t.pump(const Duration(milliseconds: 500));
+        final halfway = camera.camera.center.latitude;
+        await t.pump(const Duration(milliseconds: 400));
+        final late = camera.camera.center.latitude;
+        await t.pump(const Duration(milliseconds: 100));
+        expect(halfway, greaterThan(start));
+        expect(late, greaterThan(halfway));
+        // Still moving after the old fixed 850 ms animation would have ended.
+        expect(camera.camera.center.latitude, greaterThan(late));
+      } else {
+        await t.pump(const Duration(seconds: 1));
+      }
     }
 
     for (int i = 0; i < 5; i++) {

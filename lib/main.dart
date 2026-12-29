@@ -648,23 +648,27 @@ class _PlannerState extends State<Planner>
       children: [
         IgnorePointer(ignoring: useVector, child: mapView()),
         if (useVector)
-          CityMap(
-            key: ValueKey((drive, night)),
-            point: vehiclePoint!,
-            route: drive,
-            bearing: headingUp ? heading : 0,
-            heading: heading,
-            zoom: cameraZoom,
-            speed: preview ? 45 : speed ?? 0,
-            follow: follow,
-            dark: night,
-            next: progress?.next.path.firstOrNull,
-            fail: () {
-              if (mounted) {
-                setState(() => show3d = false);
-                notice('3D map unavailable. Switched to 2D.');
-              }
-            },
+          ListenableBuilder(
+            listenable: glide,
+            builder: (_, _) => CityMap(
+              mode: travel,
+              key: ValueKey((drive, night)),
+              point: vehiclePoint!,
+              route: drive,
+              bearing: headingUp ? heading : 0,
+              heading: heading,
+              zoom: cameraZoom,
+              speed: preview ? 45 : speed ?? 0,
+              follow: follow,
+              dark: night,
+              next: progress?.next.path.firstOrNull,
+              fail: () {
+                if (mounted) {
+                  setState(() => show3d = false);
+                  notice('3D map unavailable. Switched to 2D.');
+                }
+              },
+            ),
           ),
       ],
     );
@@ -1452,10 +1456,8 @@ class _PlannerState extends State<Planner>
   int legIndex = 0;
   bool addingStop = false, preview = false, headingUp = true;
   Timer? recenter;
-  late final glide = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 850),
-  );
+  var cadence = FixCadence();
+  late final glide = AnimationController(vsync: this);
   late final playback = AnimationController(vsync: this);
   Journey? journey;
   TripRecord? trip;
@@ -1495,6 +1497,7 @@ class _PlannerState extends State<Planner>
 
   void resetJourney(Drive route, Progress p) {
     glide.stop();
+    cadence = FixCadence();
     journey = Journey(route);
     legIndex = 0;
     travelled = journey!.project(p);
@@ -1505,43 +1508,49 @@ class _PlannerState extends State<Planner>
     cameraZoom = followZoom(speed, p.toTurn);
   }
 
-  void animateFix(Progress match, LatLng point, double bearing) {
+  void animateFix(Progress match, LatLng point, double bearing, Position fix) {
     glide.stop();
+    glide.duration = cadence.next(fix.timestamp);
+    final drift = metresBetween(vehiclePoint!, point);
+    if (holdMarker(
+      kmh: speedKmh(fix),
+      drift: drift,
+      accuracy: fix.accuracy,
+      offRoute: match.offRoute,
+    )) {
+      return;
+    }
     fromMetres = travelled;
     toMetres = match.offRoute ? travelled : journey!.project(match);
     glideStart = vehiclePoint;
     glideEnd = point;
     fromHeading = heading;
-    toHeading = bearing;
+    final turn = ((bearing - heading + 180) % 360 - 180).abs();
+    toHeading = turn < 2
+        ? heading
+        : blendAngle(heading, bearing, turn < 12 ? .65 : 1);
     fromZoom = cameraZoom;
     toZoom = followZoom(speed, match.offRoute ? 500 : match.toTurn);
     snapGlide =
         !walking &&
         !match.offRoute &&
         metresBetween(journey!.at(travelled).point, vehiclePoint!) < 10;
-    if ((fromMetres - toMetres).abs() > 150 ||
-        metresBetween(vehiclePoint!, point) > 150) {
+    if (ecoView || (fromMetres - toMetres).abs() > 150 || drift > 150) {
       glide.value = 1;
     } else {
-      if (ecoView) {
-        glide.value = 1;
-      } else {
-        glide.forward(from: 0);
-      }
+      glide.forward(from: 0);
     }
   }
 
   void glideFrame() {
     if (!mounted || !navigating || preview || glideEnd == null) return;
     final t = glide.value;
-    setState(() {
-      travelled = fromMetres + (toMetres - fromMetres) * t;
-      vehiclePoint = snapGlide
-          ? journey!.at(travelled).point
-          : interpolate(glideStart!, glideEnd!, t);
-      heading = blendAngle(fromHeading, toHeading, t);
-      cameraZoom = fromZoom + (toZoom - fromZoom) * t;
-    });
+    travelled = fromMetres + (toMetres - fromMetres) * t;
+    vehiclePoint = snapGlide
+        ? journey!.at(travelled).point
+        : interpolate(glideStart!, glideEnd!, t);
+    heading = blendAngle(fromHeading, toHeading, t);
+    cameraZoom = fromZoom + (toZoom - fromZoom) * t;
     cameraFrame();
   }
 
@@ -1582,7 +1591,10 @@ class _PlannerState extends State<Planner>
             : Journey.distance.bearing(p.snapped, ahead),
         .24,
       );
-      cameraZoom = followZoom(45, p.toTurn);
+      final targetZoom = followZoom(45, p.toTurn);
+      cameraZoom = f == 0
+          ? targetZoom
+          : cameraZoom + (targetZoom - cameraZoom) * .09;
       legIndex = 0;
       double done = 0;
       for (final leg in drive.legs.take(stops.length)) {
@@ -2055,6 +2067,7 @@ class _PlannerState extends State<Planner>
     if (!foreground) {
       pauseAssist();
       glide.stop();
+      cadence = FixCadence();
       haltTracking();
       rerouteEpoch++;
       rerouting = false;
@@ -2721,7 +2734,7 @@ class _PlannerState extends State<Planner>
               fix.headingAccuracy <= 45
           ? fix.heading
           : match.heading;
-      animateFix(match, point, bearing);
+      animateFix(match, point, bearing, fix);
     });
     present();
     if (legIndex == stops.length && collecting) {
@@ -3914,57 +3927,65 @@ class _PlannerState extends State<Planner>
                   ),
                 ),
               ),
-            if (markerPoint != null)
+            if (!navigating && markerPoint != null)
               Marker(
                 point: markerPoint!,
                 width: 42,
                 height: 42,
-                child: navigating
-                    ? Transform.rotate(
-                        angle: heading * 3.141592653589793 / 180,
-                        child: TravelMarker(
-                          travel,
-                          key: const ValueKey('vehicle-heading'),
-                        ),
-                      )
-                    : TweenAnimationBuilder<double>(
-                        key: ValueKey(markerPoint),
-                        tween: Tween(begin: 0, end: 1),
-                        duration: const Duration(milliseconds: 950),
-                        builder: (_, v, child) => DecoratedBox(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: blue.withValues(alpha: (1 - v) * .65),
-                              width: 1 + 6 * (1 - v),
-                            ),
-                          ),
-                          child: child,
-                        ),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: blue.withValues(alpha: .18),
-                          ),
-                          child: Center(
-                            child: Container(
-                              width: 21,
-                              height: 21,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: blue,
-                                border: Border.all(
-                                  color: Colors.white,
-                                  width: 3,
-                                ),
-                              ),
-                            ),
-                          ),
+                child: TweenAnimationBuilder<double>(
+                  key: ValueKey(markerPoint),
+                  tween: Tween(begin: 0, end: 1),
+                  duration: const Duration(milliseconds: 950),
+                  builder: (_, v, child) => DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: blue.withValues(alpha: (1 - v) * .65),
+                        width: 1 + 6 * (1 - v),
+                      ),
+                    ),
+                    child: child,
+                  ),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: blue.withValues(alpha: .18),
+                    ),
+                    child: Center(
+                      child: Container(
+                        width: 21,
+                        height: 21,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: blue,
+                          border: Border.all(color: Colors.white, width: 3),
                         ),
                       ),
+                    ),
+                  ),
+                ),
               ),
           ],
         ),
+        if (navigating && vehiclePoint != null)
+          ListenableBuilder(
+            listenable: glide,
+            builder: (context, _) => MarkerLayer(
+              markers: [
+                Marker(
+                  point: vehiclePoint!,
+                  width: 72,
+                  height: 72,
+                  rotate: true,
+                  child: TravelMarker(
+                    travel,
+                    key: const ValueKey('vehicle-heading'),
+                    bearing: heading + MapCamera.of(context).rotation,
+                  ),
+                ),
+              ],
+            ),
+          ),
         if (!navigating &&
             picking == null &&
             comparison != null &&

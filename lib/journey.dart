@@ -107,3 +107,26 @@ class Journey {
     );
   }
 }
+
+/// Match the display animation to the GPS cadence without extrapolating.
+class FixCadence {
+  DateTime? _last;
+  double _interval = 1000;
+  Duration next(DateTime time) {
+    final elapsed = _last == null ? 0 : time.difference(_last!).inMilliseconds;
+    _last = time;
+    if (elapsed <= 0 || elapsed > 2500) {
+      _interval = 1000;
+    } else {
+      _interval += (elapsed - _interval) * .55;
+    }
+    return Duration(milliseconds: (_interval.round() + 32).clamp(250, 1800));
+  }
+}
+
+bool holdMarker({
+  required int? kmh,
+  required double drift,
+  required double accuracy,
+  required bool offRoute,
+}) => kmh == 0 && !offRoute && drift <= accuracy.clamp(2, 7);

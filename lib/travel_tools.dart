@@ -154,74 +154,92 @@ class FuelCard extends StatelessWidget {
   }
 }
 
+/// Keep the silhouette upright. Only the pointer rotates relative to the screen.
 class TravelMarker extends StatelessWidget {
-  const TravelMarker(this.mode, {super.key});
+  const TravelMarker(this.mode, {super.key, this.bearing = 0});
   final TravelMode mode;
+  final double bearing;
   @override
-  Widget build(BuildContext context) =>
-      CustomPaint(size: const Size.square(46), painter: _Vehicle(mode));
+  Widget build(BuildContext context) {
+    final (glyph, color, label) = switch (mode) {
+      TravelMode.car => (
+        Icons.directions_car_rounded,
+        const Color(0xff104acc),
+        'Car',
+      ),
+      TravelMode.motorcycle => (
+        Icons.two_wheeler_rounded,
+        const Color(0xff00665f),
+        'Motorcycle',
+      ),
+      TravelMode.walk => (
+        Icons.directions_walk_rounded,
+        const Color(0xff6334ac),
+        'Walking',
+      ),
+    };
+    return SizedBox.square(
+      dimension: 72,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Transform.rotate(
+            angle: bearing * math.pi / 180,
+            child: CustomPaint(
+              size: const Size.square(72),
+              painter: _Pointer(color),
+            ),
+          ),
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: color,
+              border: Border.all(color: Colors.white, width: 3),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x55081938),
+                  blurRadius: 5,
+                  offset: Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Icon(
+              glyph,
+              size: mode == TravelMode.motorcycle ? 33 : 29,
+              color: Colors.white,
+              semanticLabel: label,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
-class _Vehicle extends CustomPainter {
-  const _Vehicle(this.mode);
-  final TravelMode mode;
+class _Pointer extends CustomPainter {
+  const _Pointer(this.color);
+  final Color color;
   @override
-  void paint(Canvas c, Size size) {
-    c.save();
-    c.scale(size.width / 46, size.height / 46);
-    final paint = Paint()..isAntiAlias = true;
-    void box(double x, double y, double w, double h, double r, Color color) {
-      c.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromLTWH(x, y, w, h), Radius.circular(r)),
-        paint
-          ..color = color
-          ..style = PaintingStyle.fill,
-      );
-    }
-
-    const blue = Color(0xff1960ed),
-        ink = Color(0xff112c58),
-        glass = Color(0xff94dfff);
-    final path = Path()
-      ..moveTo(23, 0)
-      ..lineTo(31, 9)
-      ..lineTo(15, 9)
+  void paint(Canvas canvas, Size size) {
+    final arrow = Path()
+      ..moveTo(36, 2)
+      ..lineTo(48, 20)
+      ..lineTo(24, 20)
       ..close();
-    c.drawShadow(path, Colors.black, 3, false);
-    c.drawPath(path, paint..color = blue);
-    if (mode == TravelMode.walk) {
-      c.drawCircle(const Offset(23, 24), 14, paint..color = Colors.white);
-      c.drawCircle(const Offset(23, 24), 11, paint..color = blue);
-    } else {
-      final bike = mode == TravelMode.motorcycle;
-      final rect = RRect.fromRectAndRadius(
-        Rect.fromLTRB(bike ? 13 : 10, 8, bike ? 33 : 36, 45),
-        const Radius.circular(10),
-      );
-      c.drawShadow(Path()..addRRect(rect), Colors.black, 5, false);
-      c.drawRRect(rect, paint..color = Colors.white);
-      if (bike) {
-        box(20, 10, 6, 33, 3, ink);
-        box(11, 16, 24, 4, 2, ink);
-        box(15, 14, 16, 22, 8, blue);
-        box(17, 22, 12, 13, 6, ink);
-        box(18, 16, 10, 5, 3, glass);
-        box(20, 37, 6, 3, 1, Colors.red);
-      } else {
-        box(12, 10, 22, 33, 8, blue);
-        box(13, 17, 20, 21, 5, ink);
-        box(14, 18, 18, 7, 3, glass);
-        box(15, 24, 16, 9, 3, const Color(0xff438fff));
-        box(16, 34, 14, 3, 1, glass);
-        for (final x in [14.0, 27.0]) {
-          box(x, 12, 5, 3, 1, Colors.white);
-          box(x, 38, 5, 3, 1, const Color(0xffff6d67));
-        }
-      }
-    }
-    c.restore();
+    canvas.drawShadow(arrow, Colors.black, 3, false);
+    canvas.drawPath(
+      arrow,
+      Paint()
+        ..color = Colors.white
+        ..strokeWidth = 4
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke,
+    );
+    canvas.drawPath(arrow, Paint()..color = color);
   }
 
   @override
-  bool shouldRepaint(_Vehicle old) => old.mode != mode;
+  bool shouldRepaint(_Pointer old) => old.color != color;
 }
