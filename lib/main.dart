@@ -8,6 +8,7 @@ import 'catalog.dart';
 import 'discover.dart';
 import 'design.dart';
 import 'route_split.dart';
+import 'live_routes.dart';
 
 import 'dart:convert';
 
@@ -191,6 +192,7 @@ class _PlannerState extends State<Planner>
             .where((p) => p.id == profileId && p.bike == isBike)
             .firstOrNull;
   bool speedAlerts = true;
+  bool liveAlternatives = true;
   bool saveHistory = true;
   bool suggestions = false, skippedSuggestion = false;
   final searchArea = ValueNotifier(false);
@@ -261,6 +263,7 @@ class _PlannerState extends State<Planner>
   double? baselineCost;
   bool get assisting => mounted && navigating && !preview && foreground;
   void pauseAssist() {
+    clearLiveRoutes(resetCadence: false);
     sampleTimer?.cancel();
     tipTimer?.cancel();
     tip = null;
@@ -1935,6 +1938,7 @@ class _PlannerState extends State<Planner>
         profileId = j['profile'];
         profiles = [for (final row in j['garage'] ?? []) Profile.read(row)];
         speedAlerts = j['speedAlerts'] != false;
+        liveAlternatives = j['liveAlternatives'] != false;
         saveHistory = j['saveHistory'] != false;
         suggestions = saveHistory && j['suggestions'] == true;
         carMileage = vehicle;
@@ -1996,6 +2000,7 @@ class _PlannerState extends State<Planner>
           },
           'recent': [for (final p in recent) p.toJson()],
           'speedAlerts': speedAlerts,
+          'liveAlternatives': liveAlternatives,
           'saved': saved.map((p) => p.toJson()).toList(),
         }),
       );
@@ -2091,6 +2096,7 @@ class _PlannerState extends State<Planner>
   }
 
   void resetRoutes() {
+    clearLiveRoutes();
     haltTracking();
     if (watchPickup) {
       WidgetsBinding.instance.addPostFrameCallback((_) => syncPickup());
@@ -2647,6 +2653,12 @@ class _PlannerState extends State<Planner>
         resetJourney(selected, match);
       });
       _splitStages.clear();
+      clearLiveRoutes();
+      if (liveAlternatives && legIndex == 0) {
+        livePool = List.of(routes);
+        liveOrigin = start;
+        liveRefresh.start(clock.now(), p);
+      }
       helper = DriveAssist();
       signalAhead = null;
       ecoView = false;
@@ -2704,6 +2716,7 @@ class _PlannerState extends State<Planner>
         drive.legs[legIndex].locate(actual, walking: walking).arrived;
     if (reachedStop) {
       final reached = stops[legIndex++];
+      clearLiveRoutes(resetCadence: false);
       rerouteEpoch++;
       rerouting = false;
       cues = VoiceCues();
@@ -2765,9 +2778,195 @@ class _PlannerState extends State<Planner>
     }
     if (!reachedStop) announce(match);
     roadSpeed(match);
+    updateLiveRoutes(fix, match);
+  }
+
+  final liveAdvisor = LiveRouteAdvisor();
+  final liveRefresh = LiveRouteRefresh();
+  List<Drive> livePool = [];
+  Place? liveOrigin;
+  LiveRouteOffer? liveOffer;
+  DateTime? liveDismissUntil;
+  int liveEpoch = 0;
+  bool liveBusy = false;
+
+  bool get maySuggestLiveRoute =>
+      mounted &&
+      liveAlternatives &&
+      !api.google &&
+      foreground &&
+      navigating &&
+      !preview &&
+      !collecting &&
+      !rerouting &&
+      !helper.low &&
+      progress != null &&
+      !progress!.offRoute &&
+      !progress!.arrived;
+
+  LiveRouteOffer? get visibleLiveOffer =>
+      maySuggestLiveRoute ? liveOffer : null;
+
+  void clearLiveRoutes({bool resetCadence = true}) {
+    liveEpoch++;
+    liveBusy = false;
+    livePool = [];
+    liveOrigin = null;
+    liveOffer = null;
+    liveDismissUntil = null;
+    if (resetCadence) liveRefresh.reset();
+  }
+
+  LiveRouteOffer? compareLiveRoute(
+    Drive candidate,
+    Position fix,
+    Progress match,
+  ) {
+    return liveAdvisor.compare(
+      current: drive,
+      progress: match,
+      alternative: candidate,
+      fix: pointOf(fix),
+      pendingStops: stops.length - legIndex,
+      speedKmh: speed ?? 0,
+      walking: walking,
+    );
+  }
+
+  void updateLiveOffer(Position fix, Progress match) {
+    final dismissed =
+        liveDismissUntil != null && clock.now().isBefore(liveDismissUntil!);
+    final next = dismissed
+        ? null
+        : LiveRouteOffer.best([
+            for (final candidate in livePool)
+              ?compareLiveRoute(candidate, fix, match),
+          ]);
+    if (liveOffer != null || next != null) setState(() => liveOffer = next);
+  }
+
+  void updateLiveRoutes(Position fix, Progress match) {
+    if (!maySuggestLiveRoute || fix.accuracy > 30 || match.left < 350) {
+      if (liveOffer != null || livePool.isNotEmpty || liveBusy) {
+        setState(() => clearLiveRoutes(resetCadence: false));
+      }
+      return;
+    }
+    updateLiveOffer(fix, match);
+    final actual = pointOf(fix);
+    if (!liveBusy && liveRefresh.take(clock.now(), actual)) {
+      refreshLiveRoutes(actual);
+    }
+  }
+
+  Future<void> refreshLiveRoutes(LatLng point) async {
+    if (!maySuggestLiveRoute || liveBusy) return;
+    final epoch = ++liveEpoch,
+        id = generation,
+        original = drive,
+        leg = legIndex,
+        destination = end!,
+        profile = travel,
+        narrow = avoidNarrow;
+    final origin = Place('My location', point);
+    final pending = stops.skip(leg).toList();
+    liveBusy = true;
+    bool valid() =>
+        maySuggestLiveRoute &&
+        epoch == liveEpoch &&
+        id == generation &&
+        leg == legIndex &&
+        identical(original, drive) &&
+        identical(end, destination) &&
+        travel == profile &&
+        avoidNarrow == narrow;
+    try {
+      final candidates = await api.routes(
+        origin,
+        destination,
+        stops: pending,
+        mode: profile,
+        avoidNarrow: narrow,
+        explore: false,
+      );
+      // A possibly late network response must never change a trip, and only
+      // gets compared against the *latest* usable GPS fix on that same trip.
+      final fix = latestPosition;
+      if (!valid() ||
+          fix == null ||
+          fix.accuracy > 30 ||
+          clock.now().difference(fix.timestamp) > const Duration(seconds: 8)) {
+        return;
+      }
+      livePool = candidates;
+      liveOrigin = origin;
+      updateLiveOffer(fix, progress!);
+    } catch (_) {
+      // A failed suggestion check is silent. Active guidance is untouched.
+    } finally {
+      if (epoch == liveEpoch) liveBusy = false;
+    }
+  }
+
+  void dismissLiveRoute() {
+    setState(() {
+      liveOffer = null;
+      liveDismissUntil = clock.now().add(const Duration(minutes: 3));
+    });
+  }
+
+  void useLiveRoute(LiveRouteOffer offer) {
+    if (!maySuggestLiveRoute || !identical(offer, liveOffer)) return;
+    final fix = latestPosition, origin = liveOrigin;
+    if (fix == null ||
+        origin == null ||
+        fix.accuracy > 30 ||
+        clock.now().difference(fix.timestamp) > const Duration(seconds: 8)) {
+      return;
+    }
+    // Revalidate the branch at tap time. If the turn was passed or GPS moved
+    // away from the candidate while the label was visible, retain guidance.
+    final fresh = compareLiveRoute(offer.drive, fix, progress!);
+    if (fresh == null) {
+      setState(() => liveOffer = null);
+      notice('Alternative no longer ahead. Keeping your route.');
+      return;
+    }
+    final pending = stops.skip(legIndex).toList();
+    final replacement = fresh.drive, match = fresh.match;
+    final next = Comparison([replacement], vehicle);
+    GuidanceDevice.silence();
+    setState(() {
+      clearLiveRoutes(resetCadence: false);
+      start = origin;
+      stops
+        ..clear()
+        ..addAll(pending);
+      routes = [replacement];
+      comparison = next;
+      chosenRoad = null;
+      previous = null;
+      resetJourney(replacement, match);
+      routeDone = trip!.metres;
+      tripTotal = routeDone + match.left;
+      progress = match;
+      gps = walking ? pointOf(fix) : match.snapped;
+      cues = VoiceCues();
+      deviation = Deviation();
+      baselineCost = null;
+      _splitStages.clear();
+      helper.queue.removeWhere((t) => t.kind == Aid.split);
+      helper.shown.remove(Aid.split);
+      if (tip?.kind == Aid.split) tip = null;
+    });
+    HapticFeedback.selectionClick();
+    notice('Route selected · ${fresh.summary}');
+    cameraFrame();
+    announce(match);
   }
 
   Future<void> replan(LatLng point, {Place? extra}) async {
+    clearLiveRoutes(resetCadence: false);
     final epoch = ++rerouteEpoch;
     final id = generation;
     bool valid() =>
@@ -2954,6 +3153,7 @@ class _PlannerState extends State<Planner>
   Future<void> navigationSettings() async {
     motion.reset();
     bool auto = autoStart, sound = voice, narrow = avoidNarrow;
+    bool alternativeRoutes = liveAlternatives;
     var alerts = speedAlerts, historyOn = saveHistory, suggest = suggestions;
     var themeChoice = appearance;
     final options = await showModalBottomSheet<(bool, bool, bool, Appearance)>(
@@ -3133,6 +3333,15 @@ class _PlannerState extends State<Planner>
                                 narrow,
                                 (v) => narrow = v,
                               ),
+                            if (!api.google)
+                              setting(
+                                'Live alternative routes',
+                                'Check nearby faster or shorter routes during guidance. Uses the same routing service; never switches automatically.',
+                                Icons.alt_route_rounded,
+                                green,
+                                alternativeRoutes,
+                                (v) => alternativeRoutes = v,
+                              ),
                             setting(
                               'Speed warnings',
                               'Use mapped limits when available. Follow road signs.',
@@ -3279,6 +3488,8 @@ class _PlannerState extends State<Planner>
       autoStart = enable;
       voice = options.$2;
       speedAlerts = alerts;
+      liveAlternatives = alternativeRoutes;
+      if (!liveAlternatives) clearLiveRoutes(resetCadence: false);
       saveHistory = historyOn;
       suggestions = historyOn && suggest;
       appearance = options.$4;
@@ -3669,6 +3880,7 @@ class _PlannerState extends State<Planner>
       );
     }
     final next = progress?.next;
+    final offer = visibleLiveOffer;
     final split = navigating && travelled > 0 ? journey?.at(travelled) : null;
     final display = navigating
         ? [activeRoad]
@@ -3763,6 +3975,20 @@ class _PlannerState extends State<Planner>
               ),
             ],
           ),
+        if (offer != null)
+          PolylineLayer(
+            polylines: [
+              Polyline(
+                points: offer.path,
+                color: night
+                    ? const Color(0xff53c9ae)
+                    : const Color(0xff138c7b),
+                strokeWidth: 6,
+                borderStrokeWidth: 1,
+                borderColor: Colors.white,
+              ),
+            ],
+          ),
         if (display.isNotEmpty && !(preview && playback.value >= 1))
           TweenAnimationBuilder<double>(
             key: ObjectKey(drive),
@@ -3804,6 +4030,14 @@ class _PlannerState extends State<Planner>
           ),
         MarkerLayer(
           markers: [
+            if (offer != null)
+              Marker(
+                point: offer.labelPoint,
+                rotate: true,
+                width: 124,
+                height: 46,
+                child: RouteOfferBadge(offer, () => useLiveRoute(offer)),
+              ),
             if (picking == null && !ecoView)
               for (final signal in lights.where(
                 (s) => !navigating || s.point == signalAhead,
@@ -4807,6 +5041,7 @@ class _PlannerState extends State<Planner>
 
   Widget navigationPanel() {
     final p = progress;
+    final offer = visibleLiveOffer;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -4842,6 +5077,8 @@ class _PlannerState extends State<Planner>
               ),
             ],
           ),
+        if (offer != null)
+          RouteOfferCard(offer, () => useLiveRoute(offer), dismissLiveRoute),
         if (collecting && !preview && latestPosition != null)
           VehicleBearing(pointOf(latestPosition!), parked!, () => showPark()),
         Row(

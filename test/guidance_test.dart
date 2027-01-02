@@ -10,6 +10,9 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:maga/main.dart';
+import 'package:maga/live_routes.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:maga/journey.dart';
 import 'package:maga/trip_widgets.dart';
 
 import 'package:maga/trips.dart';
@@ -17,6 +20,160 @@ import 'package:shared_preferences_platform_interface/in_memory_shared_preferenc
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
 void main() {
+  testWidgets(
+    'Live navigation discovers a shortcut and keeps the active path until user selects it',
+    (t) async {
+      SharedPreferencesAsyncPlatform.instance =
+          InMemorySharedPreferencesAsync.empty();
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(390, 844);
+      addTearDown(t.view.reset);
+      final stream = StreamController<Position>.broadcast();
+      addTearDown(stream.close);
+      int requests = 0;
+      LatLng? start, end, fork;
+      Json fixture(List<LatLng> path, double duration, String name) {
+        final metres = List.generate(
+          path.length - 1,
+          (i) => metresBetween(path[i], path[i + 1]),
+        ).fold<double>(0, (a, b) => a + b);
+        final points = [
+          for (final p in path) [p.longitude, p.latitude],
+        ];
+        return {
+          'distance': metres,
+          'duration': duration,
+          'geometry': {'coordinates': points},
+          'legs': [
+            {
+              'steps': [
+                {
+                  'distance': metres,
+                  'duration': duration,
+                  'name': name,
+                  'geometry': {'coordinates': points},
+                  'maneuver': {'type': 'depart'},
+                },
+                {
+                  'distance': 0,
+                  'duration': 0,
+                  'geometry': {
+                    'coordinates': [points.last, points.last],
+                  },
+                  'maneuver': {'type': 'arrive'},
+                },
+              ],
+            },
+          ],
+        };
+      }
+
+      final client = MockClient((r) async {
+        if (r.url.host != TripApi.routeHost) return http.Response('{}', 503);
+        requests++;
+        final xy = r.url.path
+            .split('/')
+            .last
+            .split(';')
+            .map((v) => v.split(',').map(double.parse).toList())
+            .toList();
+        final from = LatLng(xy.first[1], xy.first[0]);
+        start ??= from;
+        end ??= LatLng(xy.last[1], xy.last[0]);
+        fork ??= interpolate(start!, end!, .67);
+        final active = fixture(
+          [
+            from,
+            fork!,
+            LatLng(fork!.latitude - .0018, fork!.longitude + .0020),
+            end!,
+          ],
+          600,
+          'Original road',
+        );
+        final shortcut = fixture([from, fork!, end!], 170, 'Shortcut');
+        return http.Response(
+          jsonEncode({
+            'code': 'Ok',
+            'routes': requests == 1 ? [active] : [shortcut],
+          }),
+          200,
+        );
+      });
+      await t.pumpWidget(
+        Maga(client: client, tiles: false, fixes: stream.stream),
+      );
+      await t.pumpAndSettle();
+      Future<void> tap(Finder f) async {
+        await t.ensureVisible(f.first);
+        await t.tap(f.first);
+        await t.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip('Me'));
+      await tap(find.text('Navigation settings'));
+      await tap(find.text('Auto-start'));
+      await tap(find.text('Save navigation settings'));
+      for (final name in [
+        'Directions',
+        'Fort Railway Station',
+        'Choose another start',
+        'Galle Face Green',
+      ]) {
+        await tap(find.text(name));
+      }
+      expect(requests, 1);
+      expect(stream.hasListener, true);
+      final bearing = Journey.distance.bearing(start!, fork!);
+      final prefix = metresBetween(start!, fork!);
+      Future<void> send(int i) async {
+        final p = interpolate(start!, fork!, i * 8 / prefix);
+        stream.add(
+          Position(
+            latitude: p.latitude,
+            longitude: p.longitude,
+            accuracy: 3,
+            altitude: 0,
+            altitudeAccuracy: 0,
+            speed: 8,
+            speedAccuracy: .2,
+            heading: bearing,
+            headingAccuracy: 2,
+            timestamp: clock.now(),
+          ),
+        );
+        await t.pump();
+        await t.pump(const Duration(seconds: 1));
+      }
+
+      for (int i = 0; i < 8; i++) {
+        await send(i);
+      }
+      expect(find.text('End'), findsOneWidget);
+      expect(find.byType(RouteOfferCard), findsNothing);
+      for (int i = 8; i < 44; i++) {
+        await send(i);
+      }
+      expect(requests, 2);
+      expect(find.byType(RouteOfferCard), findsOneWidget);
+      final suggestion = t.widget<RouteOfferCard>(find.byType(RouteOfferCard));
+      expect(suggestion.offer.title, 'Faster route');
+      expect(suggestion.offer.secondsDelta, lessThan(-60));
+      expect(find.byType(RouteOfferBadge), findsOneWidget);
+      final before = t.widget<TripProgress>(find.byType(TripProgress)).planned;
+      await t.tap(find.byKey(const ValueKey('use-live-alternative')));
+      await t.pump();
+      expect(find.byType(RouteOfferCard), findsNothing);
+      expect(
+        t.widget<TripProgress>(find.byType(TripProgress)).planned,
+        lessThan(before),
+      );
+      expect(find.text('End'), findsOneWidget);
+      await tap(find.text('End'));
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('Auto-start, pan, voice, heading, reroute and release on End', (
     t,
   ) async {
@@ -113,6 +270,8 @@ void main() {
       false,
     );
     await tap(find.text('Auto-start'));
+    // Isolate the existing deviation/retry test from optional shortcut requests.
+    await tap(find.text('Live alternative routes'));
     await tap(find.text('Save navigation settings'));
     await tap(find.text('Directions'));
     await tap(find.text('Fort Railway Station'));

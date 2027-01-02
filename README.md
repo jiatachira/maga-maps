@@ -36,6 +36,12 @@ The OpenStreetMap build starts with Smart Route for vehicles or Fastest for walk
 
 When two routes share an approach and then clearly diverge, Route splits shows the distance to the fork and the estimated time and fuel cost differences for the full routes. Tap a branch while planning to select it. During guidance, a check mark identifies the selected route. The reminder never switches routes automatically. Toggle it in Me → Smart Drive Assist → Route splits. Ambiguous forks may be omitted.
 
+## Live alternatives in 3.1
+
+During foreground OpenStreetMap guidance, Maga checks for a clearly distinct, reachable branch ahead. A teal path and tappable badge show the estimated remaining ETA and distance difference (for example, Similar ETA · −0.3 km). Faster options take priority; a shorter option may be shown with a modest extra ETA, displayed explicitly. Tap Use route or the badge when safe; the current route remains active unless you choose the alternative. Completed stops and trip history are preserved. The feature uses the same vehicle profile and road preferences; walking and motorcycle restrictions remain unchanged.
+
+Planning alternatives can appear from the first usable fix. The app checks the same routing service from the current position after about 30 seconds and 180 m, then no more often than every two minutes and 400 m. It never requests routes in the background, in preview or during off-route recovery. Disable Live alternative routes in Navigation settings if desired. Estimates are not live-traffic data in this keyless build, and possible alternatives depend on the routing service. The optional Google Navigation SDK flow remains unchanged.
+
 ## Smart Drive Assist in 2.0
 
 Open **Me → Smart Drive Assist** to customize reminders. During foreground OpenStreetMap guidance, use the bottom handle for along-route search or Eco View. Eco View switches to 2D, simplifies markers and reduces animations. The controls and guidance features here describe the default keyless Android build.
